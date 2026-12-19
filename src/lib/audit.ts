@@ -4,7 +4,7 @@ import type {
 } from './types';
 
 const clearance = 3;
-const cordStep = 0.05;
+const cordEps = 1e-6;
 const neighbors: Cell[] = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
 
 export function cellKey(x: number, y: number): string {
@@ -22,6 +22,12 @@ export function rectCells(rect: Rect): Cell[] {
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.widthCells && a.x + a.widthCells > b.x
     && a.y < b.y + b.heightCells && a.y + a.heightCells > b.y;
+}
+
+function rectContains(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.widthCells <= outer.x + outer.widthCells
+    && inner.y + inner.heightCells <= outer.y + outer.heightCells;
 }
 
 export function canPlace(layout: Layout, rect: Rect, ignoreId?: string): boolean {
@@ -73,26 +79,42 @@ function boothFront(booth: Booth): Cell[] {
   }
 }
 
-function wheelchairReach(layout: Layout, isOpen: (x: number, y: number) => boolean): Set<string> {
+function wheelchairReach(layout: Layout, solidGrid: Uint8Array) {
   const { widthCells, heightCells } = layout.room;
   const entranceZones = layout.doors
     .filter(door => door.kind === 'entrance')
     .map(door => doorClearZone(layout.room, door));
-  const reachable = new Set<string>();
-  if (!entranceZones.length || widthCells < clearance || heightCells < clearance) return reachable;
+  const reachGrid = new Uint8Array(widthCells * heightCells);
+  const footprintWidth = Math.max(0, widthCells - clearance + 1);
+  const footprintHeight = Math.max(0, heightCells - clearance + 1);
+  const visited = new Uint8Array(footprintWidth * footprintHeight);
+  if (!entranceZones.length || footprintWidth === 0 || footprintHeight === 0) {
+    return { reachGrid, visited, footprintWidth, footprintHeight };
+  }
 
-  const footprintWidth = widthCells - clearance + 1;
-  const footprintHeight = heightCells - clearance + 1;
   const passable = new Uint8Array(footprintWidth * footprintHeight);
-  const queue: number[] = [];
+  const queue = new Int32Array(footprintWidth * footprintHeight);
+  let tail = 0;
 
   for (let y = 0; y < footprintHeight; y++) {
     for (let x = 0; x < footprintWidth; x++) {
-      const footprint = { x, y, widthCells: clearance, heightCells: clearance };
-      if (!rectCells(footprint).every(cell => isOpen(cell.x, cell.y))) continue;
+      let open = true;
+      for (let dy = 0; dy < clearance && open; dy++) {
+        const row = (y + dy) * widthCells + x;
+        for (let dx = 0; dx < clearance; dx++) {
+          if (solidGrid[row + dx]) {
+            open = false;
+            break;
+          }
+        }
+      }
+      if (!open) continue;
       const index = y * footprintWidth + x;
-      if (entranceZones.some(zone => rectsOverlap(footprint, zone))) {
-        queue.push(index);
+      const footprint = { x, y, widthCells: clearance, heightCells: clearance };
+      // Seed only complete 3x3 footprints contained inside an entrance clear zone.
+      if (entranceZones.some(zone => rectContains(zone, footprint))) {
+        visited[index] = 1;
+        queue[tail++] = index;
       } else {
         passable[index] = 1;
       }
@@ -100,11 +122,13 @@ function wheelchairReach(layout: Layout, isOpen: (x: number, y: number) => boole
   }
 
   // Queue entries identify complete footprints. Clear each candidate when enqueued.
-  for (let head = 0; head < queue.length; head++) {
-    const x = queue[head] % footprintWidth;
-    const y = Math.floor(queue[head] / footprintWidth);
-    for (const cell of rectCells({ x, y, widthCells: clearance, heightCells: clearance })) {
-      reachable.add(cellKey(cell.x, cell.y));
+  for (let head = 0; head < tail; head++) {
+    const index = queue[head];
+    const x = index % footprintWidth;
+    const y = (index - x) / footprintWidth;
+    for (let dy = 0; dy < clearance; dy++) {
+      const row = (y + dy) * widthCells + x;
+      for (let dx = 0; dx < clearance; dx++) reachGrid[row + dx] = 1;
     }
     for (const step of neighbors) {
       const nextX = x + step.x;
@@ -113,10 +137,11 @@ function wheelchairReach(layout: Layout, isOpen: (x: number, y: number) => boole
       const next = nextY * footprintWidth + nextX;
       if (!passable[next]) continue;
       passable[next] = 0;
-      queue.push(next);
+      visited[next] = 1;
+      queue[tail++] = next;
     }
   }
-  return reachable;
+  return { reachGrid, visited, footprintWidth, footprintHeight };
 }
 
 function gapBetween(a: Rect, b: Rect, axis: 'x' | 'y', isOpen: (x: number, y: number) => boolean) {
@@ -140,39 +165,82 @@ function gapBetween(a: Rect, b: Rect, axis: 'x' | 'y', isOpen: (x: number, y: nu
   const cells = rectCells(axis === 'x'
     ? { x: gapStart, y: runStart, widthCells: gap, heightCells: runEnd - runStart }
     : { x: runStart, y: gapStart, widthCells: runEnd - runStart, heightCells: gap });
+  if (!cells.every(cell => isOpen(cell.x, cell.y))) return null;
   return { gap, cells };
 }
 
-function cordCrossing(booth: Booth, end: Cell, reachable: Set<string>): Cell[] {
+function segmentIntersectsCell(x0: number, y0: number, dx: number, dy: number, cx: number, cy: number): boolean {
+  let tMin = 0;
+  let tMax = 1;
+  if (Math.abs(dx) < 1e-12) {
+    if (x0 <= cx + cordEps || x0 >= cx + 1 - cordEps) return false;
+  } else {
+    const t1 = (cx - x0) / dx;
+    const t2 = (cx + 1 - x0) / dx;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+  }
+  if (Math.abs(dy) < 1e-12) {
+    if (y0 <= cy + cordEps || y0 >= cy + 1 - cordEps) return false;
+  } else {
+    const t1 = (cy - y0) / dy;
+    const t2 = (cy + 1 - y0) / dy;
+    tMin = Math.max(tMin, Math.min(t1, t2));
+    tMax = Math.min(tMax, Math.max(t1, t2));
+  }
+  return tMax - tMin > cordEps;
+}
+
+function cordCrossing(room: Room, booth: Booth, end: Cell, reachGrid: Uint8Array): Cell[] {
   const startX = booth.x + booth.widthCells / 2;
   const startY = booth.y + booth.heightCells / 2;
   const dx = end.x - startX;
   const dy = end.y - startY;
-  const steps = Math.ceil(Math.hypot(dx, dy) / cordStep);
-  const crossed = new Map<string, Cell>();
-  for (let step = 0; step <= steps; step++) {
-    const fraction = step / steps;
-    const x = Math.floor(startX + dx * fraction);
-    const y = Math.floor(startY + dy * fraction);
-    const key = cellKey(x, y);
-    // Reachable cells are open by construction.
-    if (reachable.has(key)) crossed.set(key, { x, y });
+  const minX = Math.max(0, Math.floor(Math.min(startX, end.x)));
+  const maxX = Math.min(room.widthCells - 1, Math.floor(Math.max(startX, end.x)));
+  const minY = Math.max(0, Math.floor(Math.min(startY, end.y)));
+  const maxY = Math.min(room.heightCells - 1, Math.floor(Math.max(startY, end.y)));
+  const crossed: Cell[] = [];
+  for (let y = minY; y <= maxY; y++) {
+    const row = y * room.widthCells;
+    for (let x = minX; x <= maxX; x++) {
+      // Reachable cells are open by construction; require strict interior intersection.
+      if (reachGrid[row + x] && segmentIntersectsCell(startX, startY, dx, dy, x, y)) {
+        crossed.push({ x, y });
+      }
+    }
   }
-  return [...crossed.values()];
+  return crossed;
 }
 
 const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
 
 export function auditLayout(layout: Layout): AuditResult {
   const { room, booths, obstacles, doors, outlets, appliances } = layout;
+  const { widthCells, heightCells } = room;
   const solids = [
     ...booths,
     ...obstacles.map(obstacle => ({ ...obstacle, name: obstacle.label })),
   ].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
-  const solidCells = new Set(solids.flatMap(rectCells).map(cell => cellKey(cell.x, cell.y)));
-  const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < room.widthCells && y < room.heightCells;
-  const isOpen = (x: number, y: number) => inBounds(x, y) && !solidCells.has(cellKey(x, y));
-  const reachableCells = wheelchairReach(layout, isOpen);
+  const solidGrid = new Uint8Array(widthCells * heightCells);
+  for (const solid of solids) {
+    for (let y = solid.y; y < solid.y + solid.heightCells; y++) {
+      const row = y * widthCells;
+      for (let x = solid.x; x < solid.x + solid.widthCells; x++) {
+        if (x >= 0 && y >= 0 && x < widthCells && y < heightCells) solidGrid[row + x] = 1;
+      }
+    }
+  }
+  const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < widthCells && y < heightCells;
+  const isOpen = (x: number, y: number) => inBounds(x, y) && solidGrid[y * widthCells + x] === 0;
+  const { reachGrid, visited, footprintWidth, footprintHeight } = wheelchairReach(layout, solidGrid);
+  const reachableCells = new Set<string>();
+  for (let y = 0; y < heightCells; y++) {
+    const row = y * widthCells;
+    for (let x = 0; x < widthCells; x++) {
+      if (reachGrid[row + x]) reachableCells.add(cellKey(x, y));
+    }
+  }
   const issues: AuditIssue[] = [];
   const addIssue = (ruleCode: AuditIssue['ruleCode'], severity: AuditIssue['severity'], title: string,
     message: string, targetIds: string[], cells: Cell[] = []) => {
@@ -181,7 +249,7 @@ export function auditLayout(layout: Layout): AuditResult {
 
   for (const booth of booths) {
     const front = boothFront(booth);
-    const reached = front.filter(cell => reachableCells.has(cellKey(cell.x, cell.y))).length;
+    const reached = front.filter(cell => inBounds(cell.x, cell.y) && reachGrid[cell.y * widthCells + cell.x] === 1).length;
     if (reached < Math.min(2, front.length)) {
       addIssue('UNREACHABLE_BOOTH', 'error', 'Booth is unreachable',
         `${booth.name} needs a 1.5 m clear route from an entrance to its front edge.`,
@@ -200,11 +268,24 @@ export function auditLayout(layout: Layout): AuditResult {
     }
   }
 
+  const zoneReached = (zone: Rect): boolean => {
+    if (zone.widthCells < clearance || zone.heightCells < clearance) return false;
+    for (let y = zone.y; y <= zone.y + zone.heightCells - clearance; y++) {
+      for (let x = zone.x; x <= zone.x + zone.widthCells - clearance; x++) {
+        if (x >= 0 && y >= 0 && x < footprintWidth && y < footprintHeight && visited[y * footprintWidth + x]) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   for (const door of doors) {
     if (door.kind !== 'fire_exit') continue;
-    const cells = rectCells(doorClearZone(room, door));
+    const zone = doorClearZone(room, door);
+    const cells = rectCells(zone);
     const occupied = cells.some(cell => !isOpen(cell.x, cell.y));
-    if (occupied || !cells.some(cell => reachableCells.has(cellKey(cell.x, cell.y)))) {
+    if (occupied || !zoneReached(zone)) {
       const reason = occupied ? 'has a solid in its clear zone' : 'has no reachable wheelchair footprint in its clear zone';
       addIssue('EXIT_BLOCKED', 'error', 'Fire exit is blocked', `${door.label} ${reason}.`, [door.id], cells);
     }
@@ -218,7 +299,7 @@ export function auditLayout(layout: Layout): AuditResult {
     const booth = boothById.get(appliance.boothId);
     const outlet = outletById.get(appliance.outletId);
     if (!booth || !outlet) continue;
-    const cells = cordCrossing(booth, outletPoint(room, outlet), reachableCells);
+    const cells = cordCrossing(room, booth, outletPoint(room, outlet), reachGrid);
     if (cells.length) {
       addIssue('CORD_CROSSING', 'warning', 'Power cord crosses a route',
         `${booth.name}’s ${appliance.applianceName} cord to ${outlet.label} crosses reachable floor space.`,

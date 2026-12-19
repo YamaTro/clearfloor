@@ -1,9 +1,17 @@
+import { canPlace, rectsOverlap } from './audit';
 import { categories, rotations, voltages, walls } from './types';
-import type { Appliance, Booth, Door, Layout, Obstacle, Outlet, Rect, Room, Wall } from './types';
+import type { Appliance, Booth, Cell, Door, Layout, Obstacle, Outlet, Rect, Room, Wall } from './types';
 
-export { canPlace, rectsOverlap } from './audit';
+export { canPlace, rectsOverlap };
+
+export type Solid = Booth | Obstacle;
 
 export const maxHashPayloadLength = 32 * 1024;
+export const minRoomWidthCells = 16;
+export const maxRoomWidthCells = 60;
+export const minRoomHeightCells = 12;
+export const maxRoomHeightCells = 40;
+export const historyLimit = 50;
 const maxRoomCells = 65_536;
 const hashPrefix = '#l=';
 
@@ -53,12 +61,38 @@ function wallLength(room: Room, wall: Wall): number {
   return wall === 'N' || wall === 'S' ? room.widthCells : room.heightCells;
 }
 
+export function doorsOverlap(
+  a: Pick<Door, 'wall' | 'offsetCells' | 'widthCells'>,
+  b: Pick<Door, 'wall' | 'offsetCells' | 'widthCells'>,
+): boolean {
+  return a.wall === b.wall
+    && a.offsetCells < b.offsetCells + b.widthCells
+    && a.offsetCells + a.widthCells > b.offsetCells;
+}
+
+export function clampDoorOffset(room: Room, wall: Wall, widthCells: number, offsetCells: number): number | null {
+  const maxOffset = wallLength(room, wall) - widthCells - 1;
+  if (!Number.isInteger(widthCells) || widthCells < 1 || maxOffset < 1) return null;
+  return Math.max(1, Math.min(Math.round(offsetCells), maxOffset));
+}
+
+export function canPlaceDoor(
+  layout: Layout,
+  door: Pick<Door, 'wall' | 'offsetCells' | 'widthCells'>,
+  ignoreId?: string,
+): boolean {
+  const len = wallLength(layout.room, door.wall);
+  return Number.isInteger(door.offsetCells) && Number.isInteger(door.widthCells)
+    && door.widthCells >= 1 && door.offsetCells >= 1 && door.offsetCells + door.widthCells <= len - 1
+    && !layout.doors.some(other => other.id !== ignoreId && doorsOverlap(door, other));
+}
+
 function isDoor(value: unknown, room: Room): value is Door {
   if (!isRecord(value)) return false;
   const wall = walls.find(wall => wall === value.wall);
   return wall !== undefined && isId(value.id) && typeof value.label === 'string'
-    && (value.kind === 'entrance' || value.kind === 'fire_exit') && isInteger(value.offsetCells, 0)
-    && isInteger(value.widthCells, 1) && value.offsetCells + value.widthCells <= wallLength(room, wall);
+    && (value.kind === 'entrance' || value.kind === 'fire_exit') && isInteger(value.offsetCells, 1)
+    && isInteger(value.widthCells, 1) && value.offsetCells + value.widthCells <= wallLength(room, wall) - 1;
 }
 
 function isOutlet(value: unknown, room: Room): value is Outlet {
@@ -89,6 +123,18 @@ export function validateLayout(value: unknown): Layout | null {
   if (!Array.isArray(appliances) || !appliances.every(item => isAppliance(item, boothIds, outletIds))) return null;
   const ids = [...booths, ...obstacles, ...doors, ...outlets, ...appliances].map(item => item.id);
   if (new Set(ids).size !== ids.length) return null;
+
+  const solids = [...booths, ...obstacles];
+  for (let i = 0; i < solids.length; i++) {
+    for (let j = i + 1; j < solids.length; j++) {
+      if (rectsOverlap(solids[i], solids[j])) return null;
+    }
+  }
+  for (let i = 0; i < doors.length; i++) {
+    for (let j = i + 1; j < doors.length; j++) {
+      if (doorsOverlap(doors[i], doors[j])) return null;
+    }
+  }
 
   return { schemaVersion, title, presetId, room, booths, obstacles, doors, outlets, appliances };
 }
@@ -146,4 +192,131 @@ export function deleteOutlet(layout: Layout, id: string): Layout {
     outlets: layout.outlets.filter(outlet => outlet.id !== id),
     appliances: layout.appliances.filter(appliance => appliance.outletId !== id),
   };
+}
+
+export function updateSolid(layout: Layout, solid: Solid): Layout {
+  if ('name' in solid) {
+    return { ...layout, booths: layout.booths.map(booth => booth.id === solid.id ? solid : booth) };
+  }
+  return { ...layout, obstacles: layout.obstacles.map(obstacle => obstacle.id === solid.id ? solid : obstacle) };
+}
+
+export function clampPosition(rect: Rect, layout: Layout, x: number, y: number): Cell {
+  return {
+    x: Math.max(0, Math.min(Math.round(x), layout.room.widthCells - rect.widthCells)),
+    y: Math.max(0, Math.min(Math.round(y), layout.room.heightCells - rect.heightCells)),
+  };
+}
+
+export function moveSolid(layout: Layout, solidId: string, x: number, y: number): Layout | null {
+  const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === solidId);
+  if (!solid) return null;
+  const next = { ...solid, ...clampPosition(solid, layout, x, y) };
+  if (!canPlace(layout, next, solid.id)) return null;
+  return updateSolid(layout, next);
+}
+
+export function resizeSolid(layout: Layout, solidId: string, widthCells: number, heightCells: number): Layout | null {
+  const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === solidId);
+  if (!solid) return null;
+  const next = { ...solid, widthCells, heightCells };
+  if (!canPlace(layout, next, solid.id)) return null;
+  return updateSolid(layout, next);
+}
+
+export function rotateBoothInLayout(layout: Layout, boothId: string): Layout | null {
+  const selected = layout.booths.find(booth => booth.id === boothId);
+  if (!selected) return null;
+  const rotated: Booth = {
+    ...selected,
+    widthCells: selected.heightCells,
+    heightCells: selected.widthCells,
+    rotationDeg: rotations[(rotations.indexOf(selected.rotationDeg) + 1) % rotations.length],
+  };
+  const next = { ...rotated, ...clampPosition(rotated, layout, rotated.x, rotated.y) };
+  if (!canPlace(layout, next, selected.id)) return null;
+  return updateSolid(layout, next);
+}
+
+export function minRoomSize(layout: Layout): { minWidthCells: number; minHeightCells: number } {
+  let minWidthCells = minRoomWidthCells;
+  let minHeightCells = minRoomHeightCells;
+  for (const solid of [...layout.booths, ...layout.obstacles]) {
+    minWidthCells = Math.max(minWidthCells, solid.x + solid.widthCells);
+    minHeightCells = Math.max(minHeightCells, solid.y + solid.heightCells);
+  }
+  for (const door of layout.doors) {
+    if (door.wall === 'N' || door.wall === 'S') {
+      minWidthCells = Math.max(minWidthCells, door.offsetCells + door.widthCells + 1);
+    } else {
+      minHeightCells = Math.max(minHeightCells, door.offsetCells + door.widthCells + 1);
+    }
+  }
+  for (const outlet of layout.outlets) {
+    if (outlet.wall === 'N' || outlet.wall === 'S') {
+      minWidthCells = Math.max(minWidthCells, outlet.offsetCells + 1);
+    } else {
+      minHeightCells = Math.max(minHeightCells, outlet.offsetCells + 1);
+    }
+  }
+  return { minWidthCells, minHeightCells };
+}
+
+export type RoomResizeResult =
+  | { ok: true; layout: Layout }
+  | { ok: false; minWidthCells: number; minHeightCells: number; error: string };
+
+export function resizeRoom(layout: Layout, widthCells: number, heightCells: number): RoomResizeResult {
+  const { minWidthCells, minHeightCells } = minRoomSize(layout);
+  if (!Number.isInteger(widthCells) || !Number.isInteger(heightCells)
+    || widthCells > maxRoomWidthCells || heightCells > maxRoomHeightCells) {
+    const step = layout.room.cellSizeMeters;
+    return {
+      ok: false, minWidthCells, minHeightCells,
+      error: `Room size must stay between ${(minRoomWidthCells * step).toFixed(1)} × ${(minRoomHeightCells * step).toFixed(1)} m and ${(maxRoomWidthCells * step).toFixed(1)} × ${(maxRoomHeightCells * step).toFixed(1)} m.`,
+    };
+  }
+  if (widthCells < minWidthCells || heightCells < minHeightCells) {
+    const step = layout.room.cellSizeMeters;
+    return {
+      ok: false, minWidthCells, minHeightCells,
+      error: `Cannot shrink below ${(minWidthCells * step).toFixed(1)} m × ${(minHeightCells * step).toFixed(1)} m while items occupy that area.`,
+    };
+  }
+  if (widthCells === layout.room.widthCells && heightCells === layout.room.heightCells) {
+    return { ok: true, layout };
+  }
+  return { ok: true, layout: { ...layout, room: { ...layout.room, widthCells, heightCells } } };
+}
+
+export interface History {
+  past: Layout[];
+  present: Layout;
+  future: Layout[];
+}
+
+export type HistoryAction =
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'edit'; update: (layout: Layout) => Layout };
+
+export function createHistory(present: Layout): History {
+  return { past: [], present, future: [] };
+}
+
+export function historyReducer(history: History, action: HistoryAction): History {
+  const { past, present, future } = history;
+  switch (action.type) {
+    case 'undo':
+      if (!past.length) return history;
+      return { past: past.slice(0, -1), present: past[past.length - 1], future: [present, ...future] };
+    case 'redo':
+      if (!future.length) return history;
+      return { past: [...past, present], present: future[0], future: future.slice(1) };
+    case 'edit': {
+      const next = action.update(present);
+      if (next === present) return history;
+      return { past: [...past, present].slice(-historyLimit), present: next, future: [] };
+    }
+  }
 }

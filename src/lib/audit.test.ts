@@ -60,6 +60,28 @@ describe('wheelchair access and exits', () => {
     layout.obstacles.push({ id: 'divider', label: 'Divider', x: 0, y: 7, widthCells: 30, heightCells: 1 });
     expect(issuesFor(layout, 'EXIT_BLOCKED')).toHaveLength(1);
   });
+
+  it('does not seed BFS from an entrance whose doorway wall edge is blocked', () => {
+    const layout = presetC();
+    layout.obstacles.push({ id: 'door-block', label: 'Door Block', x: 13, y: 19, widthCells: 3, heightCells: 1 });
+    const result = auditLayout(layout);
+    expect(result.reachableCells.size).toBe(0);
+    expect(issuesFor(layout, 'EXIT_BLOCKED').map(issue => issue.targetIds)).toEqual([['north-exit']]);
+  });
+
+  it('flags a fire exit when a partial choke prevents a 3x3 wheelchair from entering its zone', () => {
+    const layout = presetC();
+    // North exit clear zone is x=13..15, y=0..2. Blocking x=12,y=0..1, x=16,y=0..2 and x=15,y=3..4
+    // leaves the 3x3 exit zone empty and lets a 3x3 footprint graze (13,2)-(14,2) without entering (13,0).
+    layout.obstacles.push(
+      { id: 'left-wing', label: 'Left Wing', x: 12, y: 0, widthCells: 1, heightCells: 2 },
+      { id: 'right-wall', label: 'Right Wall', x: 16, y: 0, widthCells: 1, heightCells: 3 },
+      { id: 'right-choke', label: 'Right Choke', x: 15, y: 3, widthCells: 4, heightCells: 2 },
+    );
+    const result = auditLayout(layout);
+    expect(result.reachableCells.has(cellKey(13, 2))).toBe(true);
+    expect(result.issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED').map(issue => issue.targetIds)).toEqual([['north-exit']]);
+  });
 });
 
 describe('pinch points', () => {
@@ -78,6 +100,13 @@ describe('pinch points', () => {
     expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(0);
     left.y = right.y = 5;
     layout.obstacles.push({ id: 'end', label: 'End', x: 5, y: 4, widthCells: 1, heightCells: 1 });
+    expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(0);
+  });
+
+  it('does not flag a gap filled by a third solid between two solids', () => {
+    const layout = aisle(1);
+    layout.booths = [];
+    layout.obstacles.push({ id: 'filler', label: 'Filler', x: 5, y: 5, widthCells: 1, heightCells: 2 });
     expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(0);
   });
 
@@ -120,7 +149,44 @@ describe('electrical audit', () => {
     expect(loadBand(percent)).toBe(band);
   });
 
-  it('flags each cord once and excludes sampled points inside solids', () => {
+  it.each([
+    [799, 'green', 0],
+    [800, 'green', 0],
+    [801, 'amber', 0],
+    [1000, 'amber', 0],
+    [1001, 'red', 1],
+  ])('TC-26 auditLayout classifies %s W / 1000 W as %s with %s overload error', (watts, band, errors) => {
+    const layout = presetC();
+    layout.room.defaultBreakerAmps = 10; // 100 V * 10 A = 1000 W
+    layout.booths = [
+      { id: 'tea', name: 'Tea Booth', category: 'Food', x: 0, y: 8, widthCells: 4, heightCells: 4, rotationDeg: 90 },
+    ];
+    layout.appliances = [
+      { id: 'heater', boothId: 'tea', outletId: 'outlet-west', applianceName: 'Heater', watts },
+    ];
+    const result = auditLayout(layout);
+    expect(result.outletLoads.find(load => load.outletId === 'outlet-west')?.band).toBe(band);
+    expect(result.issues.filter(issue => issue.ruleCode === 'BREAKER_OVERLOAD')).toHaveLength(errors);
+  });
+
+  it('TC-07 flags a West booth cord crossing to an East outlet and clears when moved to West outlet', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'west-booth', name: 'West Booth', category: 'Food', x: 0, y: 8, widthCells: 4, heightCells: 4, rotationDeg: 90 },
+    ];
+    layout.appliances = [
+      { id: 'kettle', boothId: 'west-booth', outletId: 'outlet-east', applianceName: 'Kettle', watts: 1200 },
+    ];
+    const across = issuesFor(layout, 'CORD_CROSSING');
+    expect(across).toHaveLength(1);
+    expect(across[0].targetIds).toEqual(['west-booth', 'outlet-east', 'kettle']);
+    expect(across[0].cells.length).toBeGreaterThan(0);
+
+    layout.appliances[0].outletId = 'outlet-west';
+    expect(issuesFor(layout, 'CORD_CROSSING')).toHaveLength(0);
+  });
+
+  it('TC-07 flags each cord once and excludes sampled points inside solids', () => {
     const layout = presetC();
     layout.booths = [
       { id: 'desk', name: 'Demo Desk', category: 'Tech/Demo', x: 3, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
@@ -149,6 +215,37 @@ describe('acoustic proximity and venue presets', () => {
       if (count) expect(issues[0].message).toContain(`${distance} m`);
     },
   );
+
+  it('TC-08 handles diagonal acoustic separation across the 4.0 m threshold', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'stage', name: 'Stage', category: 'Stage/Loud', x: 0, y: 0, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+      { id: 'quiet', name: 'Quiet', category: 'Quiet/Sensory', x: 9, y: 9, widthCells: 4, heightCells: 4, rotationDeg: 180 },
+    ];
+    // dx = 5 cells, dy = 5 cells -> hypot(5, 5) * 0.5 = 3.535 m < 4.0 m
+    expect(issuesFor(layout, 'ACOUSTIC_CONFLICT')).toHaveLength(1);
+    // dx = 6 cells, dy = 6 cells -> hypot(6, 6) * 0.5 = 4.243 m >= 4.0 m
+    layout.booths[1].x = 10;
+    layout.booths[1].y = 10;
+    expect(issuesFor(layout, 'ACOUSTIC_CONFLICT')).toHaveLength(0);
+  });
+
+  it('TC-14 completes 100 audit passes on 40x28 Preset A with median and p95 under 10 ms', () => {
+    const layout = presetA();
+    // Warm up JIT before sampling timings.
+    for (let i = 0; i < 5; i++) auditLayout(layout);
+    const samples: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const start = performance.now();
+      auditLayout(layout);
+      samples.push(performance.now() - start);
+    }
+    samples.sort((a, b) => a - b);
+    const median = samples[50];
+    const p95 = samples[94];
+    expect(median).toBeLessThan(10);
+    expect(p95).toBeLessThan(10);
+  });
 
   it('TC-09 Gym Fair has exactly the three demo issues and both edits clear them', () => {
     const layout = presetA();

@@ -4,36 +4,12 @@ import { FloorPlan, categoryStyles, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
 import { auditLayout, canPlace } from './lib/audit';
 import { presetA, presets } from './lib/presets';
-import { decodeLayoutFromHash, deleteBooth, encodeLayoutToHash, exportLayoutToJson,
-  importLayoutFromJson, maxHashPayloadLength } from './lib/state';
-import { categories, rotations, voltages } from './lib/types';
+import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, encodeLayoutToHash,
+  exportLayoutToJson, historyReducer, importLayoutFromJson, maxHashPayloadLength, maxRoomHeightCells,
+  maxRoomWidthCells, minRoomHeightCells, minRoomWidthCells, moveSolid, resizeRoom, rotateBoothInLayout,
+  updateSolid } from './lib/state';
+import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
-
-interface History {
-  past: Layout[];
-  present: Layout;
-  future: Layout[];
-}
-
-type Action = { type: 'undo' } | { type: 'redo' } | { type: 'edit'; update: (layout: Layout) => Layout };
-const historyLimit = 50;
-
-function historyReducer(history: History, action: Action): History {
-  const { past, present, future } = history;
-  switch (action.type) {
-    case 'undo':
-      if (!past.length) return history;
-      return { past: past.slice(0, -1), present: past[past.length - 1], future: [present, ...future] };
-    case 'redo':
-      if (!future.length) return history;
-      return { past: [...past, present], present: future[0], future: future.slice(1) };
-    case 'edit': {
-      const next = action.update(present);
-      if (next === present) return history;
-      return { past: [...past, present].slice(-historyLimit), present: next, future: [] };
-    }
-  }
-}
 
 interface Banner {
   message: string;
@@ -59,20 +35,6 @@ function initialLayout(): { layout: Layout; banner: Banner | null } {
     };
   }
   return { layout: presetA(), banner: null };
-}
-
-function updateSolid(layout: Layout, solid: Solid): Layout {
-  if ('name' in solid) {
-    return { ...layout, booths: layout.booths.map(booth => booth.id === solid.id ? solid : booth) };
-  }
-  return { ...layout, obstacles: layout.obstacles.map(obstacle => obstacle.id === solid.id ? solid : obstacle) };
-}
-
-function clampPosition(rect: Rect, layout: Layout, x: number, y: number): Cell {
-  return {
-    x: Math.max(0, Math.min(Math.round(x), layout.room.widthCells - rect.widthCells)),
-    y: Math.max(0, Math.min(Math.round(y), layout.room.heightCells - rect.heightCells)),
-  };
 }
 
 function firstFreeSpot(layout: Layout, size: number): Rect | null {
@@ -185,7 +147,7 @@ function PrintPacket({ layout, audit, summary }: { layout: Layout; audit: AuditR
 
 export default function App() {
   const [initial] = useState(initialLayout);
-  const [history, dispatch] = useReducer(historyReducer, { past: [], present: initial.layout, future: [] });
+  const [history, dispatch] = useReducer(historyReducer, initial.layout, createHistory);
   const [banner, setBanner] = useState<Banner | null>(initial.banner);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showReach, setShowReach] = useState(false);
@@ -271,9 +233,10 @@ export default function App() {
   function nudge(solid: Solid, dx: number, dy: number) {
     if (drag.current) return;
     setSelectedId(solid.id);
-    const next = { ...solid, ...clampPosition(solid, committed, solid.x + dx, solid.y + dy) };
-    if (next.x === solid.x && next.y === solid.y) return;
-    if (canPlace(committed, next, solid.id)) edit(current => updateSolid(current, next));
+    const next = moveSolid(committed, solid.id, solid.x + dx, solid.y + dy);
+    if (!next) return;
+    const moved = [...next.booths, ...next.obstacles].find(item => item.id === solid.id);
+    if (moved && (moved.x !== solid.x || moved.y !== solid.y)) edit(() => next);
   }
 
   function switchPreset(event: ChangeEvent<HTMLSelectElement>) {
@@ -303,14 +266,23 @@ export default function App() {
   function rotateBooth() {
     clearDrag();
     if (!selectedBooth) return;
-    const booth = { ...selectedBooth, widthCells: selectedBooth.heightCells, heightCells: selectedBooth.widthCells,
-      rotationDeg: rotations[(rotations.indexOf(selectedBooth.rotationDeg) + 1) % rotations.length] };
-    const next = { ...booth, ...clampPosition(booth, committed, booth.x, booth.y) };
-    if (!canPlace(committed, next, booth.id)) {
+    const next = rotateBoothInLayout(committed, selectedBooth.id);
+    if (!next) {
       setBanner({ message: 'Move the booth into open space before rotating it.', warning: true });
       return;
     }
-    edit(current => updateSolid(current, next));
+    edit(() => next);
+  }
+
+  function applyRoomSize(widthCells: number, heightCells: number): boolean {
+    clearDrag();
+    const result = resizeRoom(committed, widthCells, heightCells);
+    if (!result.ok) {
+      setBanner({ message: result.error, warning: true });
+      return false;
+    }
+    if (result.layout !== committed) edit(() => result.layout);
+    return true;
   }
 
   function renameSolid(solid: Solid, value: string) {
@@ -539,6 +511,36 @@ export default function App() {
                 <>
                   <p className="room-info">{layout.booths.length} booths <span aria-hidden="true">/</span> {layout.doors.length} doors <span aria-hidden="true">/</span> {layout.outlets.length} outlets</p>
                   <div className="room-fields">
+                    <label className="field"><span>Room width (m)</span>
+                      <input key={`w:${layout.room.widthCells}`} type="number"
+                        min={minRoomWidthCells * layout.room.cellSizeMeters}
+                        max={maxRoomWidthCells * layout.room.cellSizeMeters}
+                        step={layout.room.cellSizeMeters}
+                        defaultValue={layout.room.widthCells * layout.room.cellSizeMeters}
+                        onBlur={event => {
+                          const meters = event.currentTarget.valueAsNumber;
+                          const cells = Math.round(meters / committed.room.cellSizeMeters);
+                          if (!Number.isFinite(meters) || !applyRoomSize(cells, committed.room.heightCells)) {
+                            event.currentTarget.value = String(committed.room.widthCells * committed.room.cellSizeMeters);
+                          }
+                        }}
+                        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+                    </label>
+                    <label className="field"><span>Room depth (m)</span>
+                      <input key={`h:${layout.room.heightCells}`} type="number"
+                        min={minRoomHeightCells * layout.room.cellSizeMeters}
+                        max={maxRoomHeightCells * layout.room.cellSizeMeters}
+                        step={layout.room.cellSizeMeters}
+                        defaultValue={layout.room.heightCells * layout.room.cellSizeMeters}
+                        onBlur={event => {
+                          const meters = event.currentTarget.valueAsNumber;
+                          const cells = Math.round(meters / committed.room.cellSizeMeters);
+                          if (!Number.isFinite(meters) || !applyRoomSize(committed.room.widthCells, cells)) {
+                            event.currentTarget.value = String(committed.room.heightCells * committed.room.cellSizeMeters);
+                          }
+                        }}
+                        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+                    </label>
                     <label className="field"><span>Room voltage</span>
                       <select value={layout.room.voltage} onChange={event => {
                         const voltage = Number(event.target.value) as Voltage;

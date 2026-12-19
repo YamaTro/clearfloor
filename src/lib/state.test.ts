@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { presetA, presetC } from './presets';
-import { decodeLayoutFromHash, deleteBooth, deleteOutlet, encodeLayoutToHash,
-  exportLayoutToJson, importLayoutFromJson, validateLayout } from './state';
+import { auditLayout } from './audit';
+import { presetA, presetB, presetC } from './presets';
+import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteOutlet,
+  encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
+  minRoomSize, moveSolid, resizeRoom, resizeSolid, rotateBoothInLayout, validateLayout } from './state';
 
 describe('layout state', () => {
   it('TC-10 round-trips a complete layout with UTF-8 text', () => {
@@ -9,30 +11,53 @@ describe('layout state', () => {
     layout.title = 'Marché & Makers 🛠️';
     const hash = encodeLayoutToHash(layout);
     expect(hash).toMatch(/^#l=[A-Za-z0-9_-]+$/);
-    expect(decodeLayoutFromHash(hash)).toEqual(layout);
+    const decoded = decodeLayoutFromHash(hash);
+    expect(decoded).toEqual(layout);
+    expect(auditLayout(decoded!).issues).toEqual(auditLayout(layout).issues);
     expect(importLayoutFromJson(exportLayoutToJson(layout))).toEqual(layout);
   });
 
+  it('TC-11 exports and re-imports valid JSON and rejects broken JSON safely', () => {
+    const edited = presetA();
+    edited.title = 'Custom School Fair';
+    const exported = exportLayoutToJson(edited);
+    const blank = presetC();
+    expect(blank.booths).toHaveLength(0);
+    expect(importLayoutFromJson(exported)).toEqual(edited);
+
+    expect(importLayoutFromJson('')).toBeNull();
+    expect(importLayoutFromJson('{broken json')).toBeNull();
+    expect(importLayoutFromJson('null')).toBeNull();
+    expect(importLayoutFromJson('[]')).toBeNull();
+    expect(importLayoutFromJson(JSON.stringify({ schemaVersion: 1, title: 'Missing room' }))).toBeNull();
+  });
+
   it.each([
-    ['corrupted base64url', '#l=abc!'],
+    ['corrupted base64url', '#l=!!!bad'],
+    ['invalid character', '#l=abc!'],
+    ['truncated payload', encodeLayoutToHash(presetC()).slice(0, 24)],
     ['invalid JSON', '#l=Zg'],
     ['invalid UTF-8', '#l=_w'],
     ['empty payload', '#l='],
-    ['oversized payload', '#l=' + 'A'.repeat(32 * 1024 + 1)],
+    ['oversized payload (>32KB)', '#l=' + 'A'.repeat(32 * 1024 + 1)],
     ['unrelated fragment', '#other'],
   ])(
     'TC-19 rejects %s',
     (_, hash) => expect(decodeLayoutFromHash(hash)).toBeNull(),
   );
 
-  it('TC-20 rejects another schema version in JSON and in the hash', () => {
-    const older = { ...presetC(), schemaVersion: 2 };
-    const json = JSON.stringify(older);
-    const payload = btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-    expect(validateLayout(older)).toBeNull();
-    expect(importLayoutFromJson(json)).toBeNull();
-    expect(decodeLayoutFromHash(`#l=${payload}`)).toBeNull();
-  });
+  it.each([0, 2, 99, undefined, '1'])(
+    'TC-20 rejects schemaVersion=%s in JSON and in the hash',
+    schemaVersion => {
+      const bad = { ...presetC(), schemaVersion };
+      if (schemaVersion === undefined) delete (bad as Record<string, unknown>).schemaVersion;
+      const json = JSON.stringify(bad);
+      const payload = btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+      expect(validateLayout(bad)).toBeNull();
+      expect(importLayoutFromJson(json)).toBeNull();
+      expect(decodeLayoutFromHash(`#l=${payload}`)).toBeNull();
+    },
+  );
 
   it('rejects malformed geometry, ambiguous ids and dangling appliance references', () => {
     const layout = presetA();
@@ -42,21 +67,220 @@ describe('layout state', () => {
     expect(importLayoutFromJson('{"schemaVersion":1,')).toBeNull();
   });
 
-  it('removes appliances when a booth is deleted and preserves the previous layout', () => {
+  it('TC-18 removes appliances and drops circuit load when a booth is deleted', () => {
     const layout = presetA();
-    const updated = deleteBooth(layout, 'robotics');
-    expect(updated.booths.some(booth => booth.id === 'robotics')).toBe(false);
-    expect(updated.appliances.map(appliance => appliance.id)).toEqual(['gym-kettle', 'griddle', 'gym-pa']);
+    const updated = deleteBooth(layout, 'hot-tea');
+    expect(updated.booths.some(booth => booth.id === 'hot-tea')).toBe(false);
+    expect(updated.appliances.some(appliance => appliance.boothId === 'hot-tea')).toBe(false);
     expect(layout.appliances).toHaveLength(5);
     expect(validateLayout(updated)).toEqual(updated);
+    expect(auditLayout(updated).outletLoads.find(load => load.outletId === 'outlet-b')?.loadWatts).toBe(1000);
+    expect(auditLayout(updated).issues.some(issue => issue.ruleCode === 'BREAKER_OVERLOAD')).toBe(false);
   });
 
-  it('removes appliance assignments when an outlet is deleted', () => {
+  it('TC-18 removes appliance assignments with zero dangling IDs when an outlet is deleted', () => {
     const layout = presetA();
     const updated = deleteOutlet(layout, 'outlet-b');
     expect(updated.outlets.some(outlet => outlet.id === 'outlet-b')).toBe(false);
     expect(updated.appliances.map(appliance => appliance.id)).toEqual(['projector', 'robotics-laptop', 'gym-pa']);
     expect(updated.booths).toEqual(layout.booths);
     expect(validateLayout(updated)).toEqual(updated);
+    expect(auditLayout(updated).issues.some(issue => issue.ruleCode === 'BREAKER_OVERLOAD')).toBe(false);
+  });
+});
+
+describe('editing constraints and history', () => {
+  it('TC-13 restores exact geometry, power and audit across 3 edits, 3 undos and 2 redos', () => {
+    const s0 = presetA();
+    let history = createHistory(s0);
+
+    // Edit 1: move Book & Zine Swap to (9, 6)
+    history = historyReducer(history, {
+      type: 'edit',
+      update: current => moveSolid(current, 'book-swap', 9, 6) ?? current,
+    });
+    const s1 = history.present;
+    expect(auditLayout(s1).issues.map(issue => issue.ruleCode)).toEqual(['BREAKER_OVERLOAD']);
+
+    // Edit 2: reassign Kettle from Outlet B to Outlet C
+    history = historyReducer(history, {
+      type: 'edit',
+      update: current => ({
+        ...current,
+        appliances: current.appliances.map(item => item.id === 'gym-kettle' ? { ...item, outletId: 'outlet-c' } : item),
+      }),
+    });
+    const s2 = history.present;
+    expect(auditLayout(s2).issues).toHaveLength(0);
+
+    // Edit 3: switch room voltage to 120 V
+    history = historyReducer(history, {
+      type: 'edit',
+      update: current => ({ ...current, room: { ...current.room, voltage: 120 } }),
+    });
+    const s3 = history.present;
+    expect(s3.room.voltage).toBe(120);
+
+    // Undo 3x
+    history = historyReducer(history, { type: 'undo' });
+    expect(history.present).toEqual(s2);
+    expect(auditLayout(history.present).issues).toHaveLength(0);
+
+    history = historyReducer(history, { type: 'undo' });
+    expect(history.present).toEqual(s1);
+    expect(auditLayout(history.present).issues.map(issue => issue.ruleCode)).toEqual(['BREAKER_OVERLOAD']);
+
+    history = historyReducer(history, { type: 'undo' });
+    expect(history.present).toEqual(s0);
+    expect(auditLayout(history.present).issues).toHaveLength(3);
+
+    // Redo 2x
+    history = historyReducer(history, { type: 'redo' });
+    expect(history.present).toEqual(s1);
+    history = historyReducer(history, { type: 'redo' });
+    expect(history.present).toEqual(s2);
+    expect(auditLayout(history.present).issues).toHaveLength(0);
+    expect(history.future).toEqual([s3]);
+  });
+
+  it('TC-13 enforces the 50-snapshot undo cap and clears redo on new edit', () => {
+    let history = createHistory(presetC());
+    for (let step = 1; step <= historyLimit + 5; step++) {
+      history = historyReducer(history, {
+        type: 'edit',
+        update: current => ({ ...current, title: `Edit ${step}` }),
+      });
+    }
+    expect(history.past).toHaveLength(historyLimit);
+    history = historyReducer(history, { type: 'undo' });
+    expect(history.future).toHaveLength(1);
+    history = historyReducer(history, {
+      type: 'edit',
+      update: current => ({ ...current, title: 'Branch Edit' }),
+    });
+    expect(history.future).toHaveLength(0);
+    expect(history.present.title).toBe('Branch Edit');
+  });
+
+  it('TC-14 rotates a 6x4 booth near the East wall and clamps inside room bounds', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'east-booth', name: 'East Booth', category: 'Food', x: 24, y: 16, widthCells: 6, heightCells: 4, rotationDeg: 270 },
+    ];
+    // Rotating 6x4 -> 4x6 at (24,16) in 30x20 would reach y=22; must clamp y to 14.
+    const rotated = rotateBoothInLayout(layout, 'east-booth');
+    expect(rotated).not.toBeNull();
+    expect(rotated!.booths[0]).toMatchObject({ x: 24, y: 14, widthCells: 4, heightCells: 6, rotationDeg: 0 });
+
+    // Rotating 4x6 back -> 6x4 when flush at x=26 in 30x20 clamps x from 26 to 24.
+    const flushEast = moveSolid(rotated!, 'east-booth', 26, 14)!;
+    const rotatedBack = rotateBoothInLayout(flushEast, 'east-booth');
+    expect(rotatedBack).not.toBeNull();
+    expect(rotatedBack!.booths[0]).toMatchObject({ x: 24, y: 14, widthCells: 6, heightCells: 4, rotationDeg: 90 });
+
+    // Rejects rotation when clamped footprint would overlap another solid.
+    const blocked = {
+      ...flushEast,
+      obstacles: [{ id: 'pillar', label: 'Pillar', x: 24, y: 14, widthCells: 2, heightCells: 2 }],
+    };
+    expect(rotateBoothInLayout(blocked, 'east-booth')).toBeNull();
+  });
+
+  it('TC-15 rejects overlapping moves, resizes and imported layouts with overlapping solids', () => {
+    const layout = presetA();
+    // Moving Book & Zine Swap into Alcove Wall or Bleacher Stack is rejected.
+    expect(moveSolid(layout, 'book-swap', 7, 4)).toBeNull();
+    expect(moveSolid(layout, 'book-swap', 4, 9)).toBeNull();
+    // Resizing Welcome Desk (11,18,4x4) into Center Pillar (20,14,2x2) or another booth is rejected.
+    expect(resizeSolid(layout, 'robotics', 9, 4)).toBeNull();
+    expect(resizeSolid(layout, 'welcome', 4, 6)).not.toBeNull();
+
+    // validateLayout rejects overlapping solids in imported JSON.
+    const overlapping = presetC();
+    overlapping.booths = [
+      { id: 'a', name: 'A', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+      { id: 'b', name: 'B', category: 'Info', x: 6, y: 6, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    expect(validateLayout(overlapping)).toBeNull();
+  });
+
+  it('TC-16 blocks shrinking a room below occupied items and allows valid room resizing', () => {
+    const layout = presetA();
+    expect(minRoomSize(layout)).toEqual({ minWidthCells: 40, minHeightCells: 28 });
+    const blocked = resizeRoom(layout, 20, 16);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.minWidthCells).toBe(40);
+      expect(blocked.minHeightCells).toBe(28);
+      expect(blocked.error).toContain('20.0 m × 14.0 m');
+    }
+
+    // Expanding Preset A succeeds cleanly.
+    const expanded = resizeRoom(layout, 44, 30);
+    expect(expanded.ok).toBe(true);
+    if (expanded.ok) {
+      expect(expanded.layout.room.widthCells).toBe(44);
+      expect(expanded.layout.room.heightCells).toBe(30);
+      expect(validateLayout(expanded.layout)).toEqual(expanded.layout);
+    }
+
+    // Blank Venue (30x20, doors at offset 13 w=3 -> minW 17, outlets at offset 10 -> minH 12) can shrink to 20x14, not 16x12.
+    const blank = presetC();
+    expect(resizeRoom(blank, 20, 14).ok).toBe(true);
+    expect(resizeRoom(blank, 16, 12).ok).toBe(false);
+  });
+
+  it('TC-17 enforces 1-cell door corner margin and rejects overlapping doors', () => {
+    const layout = presetC(); // 30x20, North exit at offset 13 w=3
+    expect(clampDoorOffset(layout.room, 'N', 3, 0)).toBe(1);
+    expect(clampDoorOffset(layout.room, 'N', 3, 27)).toBe(26);
+    expect(clampDoorOffset(layout.room, 'W', 3, 0)).toBe(1);
+    expect(clampDoorOffset(layout.room, 'W', 3, 17)).toBe(16);
+
+    // Corner offsets 0 and wallLen - w are rejected.
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 0, widthCells: 3 })).toBe(false);
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 27, widthCells: 3 })).toBe(false);
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 1, widthCells: 3 })).toBe(true);
+
+    // Overlapping an existing door on the same wall is rejected; adjacent non-overlapping is allowed.
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 12, widthCells: 3 })).toBe(false);
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 15, widthCells: 3 })).toBe(false);
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 16, widthCells: 3 })).toBe(true);
+    expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 13, widthCells: 3 }, 'north-exit')).toBe(true);
+
+    // validateLayout rejects corner doors and overlapping same-wall doors.
+    const cornerDoor = presetC();
+    cornerDoor.doors[0].offsetCells = 0;
+    expect(validateLayout(cornerDoor)).toBeNull();
+
+    const overlappingDoor = presetC();
+    overlappingDoor.doors.push({ id: 'extra-exit', label: 'Extra', kind: 'fire_exit', wall: 'N', offsetCells: 14, widthCells: 3 });
+    expect(validateLayout(overlappingDoor)).toBeNull();
+  });
+
+  it('TC-21 preserves undo and redo across a preset switch', () => {
+    let history = createHistory(presetA());
+    // Edit Preset A
+    history = historyReducer(history, {
+      type: 'edit',
+      update: current => moveSolid(current, 'book-swap', 9, 6) ?? current,
+    });
+    const editedA = history.present;
+    expect(editedA.presetId).toBe('A');
+
+    // Switch to Preset B
+    const b = presetB();
+    history = historyReducer(history, { type: 'edit', update: () => b });
+    expect(history.present).toEqual(b);
+    expect(history.present.presetId).toBe('B');
+
+    // Undo restores edited Preset A
+    history = historyReducer(history, { type: 'undo' });
+    expect(history.present).toEqual(editedA);
+    expect(history.present.booths.find(booth => booth.id === 'book-swap')?.x).toBe(9);
+
+    // Redo restores Preset B
+    history = historyReducer(history, { type: 'redo' });
+    expect(history.present).toEqual(b);
   });
 });
