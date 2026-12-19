@@ -1,0 +1,258 @@
+import { doorClearZone, outletPoint } from './audit';
+import type { AuditIssue, Booth, Layout, LoadBand, Obstacle } from './types';
+
+export type ShortcutCommand =
+  | { type: 'nudge'; dx: number; dy: number }
+  | { type: 'rotate' }
+  | { type: 'delete' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'deselect' };
+
+export interface ShortcutKeyEvent {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}
+
+export interface ShortcutContext {
+  hasSelection: boolean;
+  isEditableTarget: boolean;
+  isModalOpen?: boolean;
+}
+
+const arrowSteps: Record<string, [number, number]> = {
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+};
+
+/**
+ * Determine whether an event target is an editable form control where
+ * global keyboard shortcuts must not intercept user typing.
+ */
+export function isEditableElement(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown };
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.closest === 'function' && el.closest('[contenteditable="true"]')) return true;
+  return false;
+}
+
+/**
+ * Resolve a keyboard event into a ClearFloor editor command, or null if
+ * the key should be ignored (e.g. while typing in a form field).
+ */
+export function resolveShortcut(
+  event: ShortcutKeyEvent,
+  context: ShortcutContext,
+): ShortcutCommand | null {
+  if (context.isEditableTarget) return null;
+
+  if (event.key === 'Escape') {
+    if (event.ctrlKey || event.metaKey || event.altKey) return null;
+    return { type: 'deselect' };
+  }
+
+  if (context.isModalOpen) return null;
+
+  const mod = event.ctrlKey || event.metaKey;
+  const lower = event.key.toLowerCase();
+
+  if (mod && !event.altKey) {
+    if (lower === 'z') {
+      return event.shiftKey ? { type: 'redo' } : { type: 'undo' };
+    }
+    if (lower === 'y' && !event.shiftKey) {
+      return { type: 'redo' };
+    }
+    return null;
+  }
+
+  if (event.altKey || !context.hasSelection) return null;
+
+  const arrow = arrowSteps[event.key];
+  if (arrow) {
+    return { type: 'nudge', dx: arrow[0], dy: arrow[1] };
+  }
+  if (lower === 'r' && !event.shiftKey) {
+    return { type: 'rotate' };
+  }
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    return { type: 'delete' };
+  }
+  return null;
+}
+
+export function loadBandLabel(band: LoadBand): string {
+  switch (band) {
+    case 'green': return 'OK';
+    case 'amber': return 'High load';
+    case 'red': return 'Overloaded';
+  }
+}
+
+export function loadBandSymbol(band: LoadBand): string {
+  switch (band) {
+    case 'green': return '✓';
+    case 'amber': return '△';
+    case 'red': return '!';
+  }
+}
+
+export function severityLabel(severity: AuditIssue['severity']): string {
+  return severity === 'error' ? 'Error' : 'Warning';
+}
+
+export function facingLabel(rotationDeg: Booth['rotationDeg']): string {
+  switch (rotationDeg) {
+    case 0: return 'South';
+    case 90: return 'East';
+    case 180: return 'North';
+    case 270: return 'West';
+  }
+}
+
+type SolidItem = (Booth & { kind: 'booth'; displayName: string }) | (Obstacle & { kind: 'obstacle'; displayName: string });
+
+function findSolid(layout: Layout, id: string): SolidItem | null {
+  const booth = layout.booths.find(item => item.id === id);
+  if (booth) return { ...booth, kind: 'booth', displayName: booth.name };
+  const obstacle = layout.obstacles.find(item => item.id === id);
+  if (obstacle) return { ...obstacle, kind: 'obstacle', displayName: obstacle.label };
+  return null;
+}
+
+function isFrontAgainstWall(layout: Layout, booth: Booth): boolean {
+  switch (booth.rotationDeg) {
+    case 0: return booth.y + booth.heightCells >= layout.room.heightCells;
+    case 90: return booth.x + booth.widthCells >= layout.room.widthCells;
+    case 180: return booth.y <= 0;
+    case 270: return booth.x <= 0;
+  }
+}
+
+function directionFromOther(movable: SolidItem, anchor: SolidItem): { direction: string; gapCells: number } | null {
+  if (movable.x >= anchor.x + anchor.widthCells) {
+    return { direction: 'east', gapCells: movable.x - (anchor.x + anchor.widthCells) };
+  }
+  if (anchor.x >= movable.x + movable.widthCells) {
+    return { direction: 'west', gapCells: anchor.x - (movable.x + movable.widthCells) };
+  }
+  if (movable.y >= anchor.y + anchor.heightCells) {
+    return { direction: 'south', gapCells: movable.y - (anchor.y + anchor.heightCells) };
+  }
+  if (anchor.y >= movable.y + movable.heightCells) {
+    return { direction: 'north', gapCells: anchor.y - (movable.y + movable.heightCells) };
+  }
+  return null;
+}
+
+/**
+ * Produce a plain-language, actionable fix hint for any audit issue
+ * using only generic rules and the current layout geometry.
+ */
+export function issueFixHint(issue: AuditIssue, layout: Layout): string {
+  const step = layout.room.cellSizeMeters;
+
+  switch (issue.ruleCode) {
+    case 'UNREACHABLE_BOOTH': {
+      const booth = layout.booths.find(item => item.id === issue.targetIds[0]);
+      if (!booth) return 'Widen the walkway to at least 1.5 m (3 grid squares) from an entrance.';
+      if (isFrontAgainstWall(layout, booth)) {
+        return `Rotate ${booth.name} (press R) so its front edge faces open floor space.`;
+      }
+      return `Open a continuous 1.5 m aisle to ${booth.name}'s front edge, or move blocking booths aside.`;
+    }
+
+    case 'PINCH_POINT': {
+      const first = findSolid(layout, issue.targetIds[0]);
+      const second = findSolid(layout, issue.targetIds[1]);
+      if (first && second) {
+        const movable = first.kind === 'booth' ? first : second.kind === 'booth' ? second : second;
+        const anchor = movable.id === first.id ? second : first;
+        const rel = directionFromOther(movable, anchor);
+        if (rel) {
+          const shiftMeters = Math.max(1, 3 - rel.gapCells) * step;
+          return `Move ${movable.displayName} ${rel.direction} by ${shiftMeters.toFixed(1)} m to open a 1.5 m aisle.`;
+        }
+        return `Move ${movable.displayName} further from ${anchor.displayName} to open a 1.5 m aisle.`;
+      }
+      return 'Separate the two items to leave at least a 1.5 m wide aisle.';
+    }
+
+    case 'EXIT_BLOCKED': {
+      const door = layout.doors.find(item => item.id === issue.targetIds[0]);
+      if (!door) return 'Keep a clear 1.5 m × 1.5 m zone inside every fire exit.';
+      const zone = doorClearZone(layout.room, door);
+      const blocker = [...layout.booths, ...layout.obstacles].find(solid =>
+        solid.x < zone.x + zone.widthCells && solid.x + solid.widthCells > zone.x
+        && solid.y < zone.y + zone.heightCells && solid.y + solid.heightCells > zone.y,
+      );
+      if (blocker) {
+        const blockerName = 'name' in blocker ? blocker.name : blocker.label;
+        return `Move ${blockerName} completely out of ${door.label}'s 1.5 m × 1.5 m clear zone.`;
+      }
+      return `Open a 1.5 m wide path from the main entrance to ${door.label}.`;
+    }
+
+    case 'BREAKER_OVERLOAD': {
+      const outlet = layout.outlets.find(item => item.id === issue.targetIds[0]);
+      if (!outlet) return 'Move a high-wattage appliance to another outlet with spare capacity.';
+      const onOutlet = layout.appliances
+        .filter(item => item.outletId === outlet.id)
+        .sort((a, b) => b.watts - a.watts);
+      const top = onOutlet[0];
+      const topBooth = top ? layout.booths.find(b => b.id === top.boothId) : null;
+      const wattsByOutlet = new Map<string, number>();
+      for (const app of layout.appliances) {
+        wattsByOutlet.set(app.outletId, (wattsByOutlet.get(app.outletId) ?? 0) + app.watts);
+      }
+      const spare = top && topBooth
+        ? layout.outlets
+            .filter(candidate => {
+              if (candidate.id === outlet.id) return false;
+              const limit = layout.room.voltage * (candidate.breakerAmps ?? layout.room.defaultBreakerAmps);
+              return (wattsByOutlet.get(candidate.id) ?? 0) + top.watts <= limit;
+            })
+            .sort((a, b) => {
+              const bx = topBooth.x + topBooth.widthCells / 2;
+              const by = topBooth.y + topBooth.heightCells / 2;
+              const pa = outletPoint(layout.room, a);
+              const pb = outletPoint(layout.room, b);
+              return Math.hypot(pa.x - bx, pa.y - by) - Math.hypot(pb.x - bx, pb.y - by);
+            })[0]
+        : undefined;
+      if (top && topBooth && spare) {
+        return `Select ${topBooth.name} and reassign ${top.applianceName} (${top.watts} W) from ${outlet.label} to ${spare.label}.`;
+      }
+      if (top && topBooth) {
+        return `Select ${topBooth.name} and move ${top.applianceName} (${top.watts} W) to another circuit, or raise the breaker limit.`;
+      }
+      return `Move an appliance off ${outlet.label} to stay within the breaker limit.`;
+    }
+
+    case 'CORD_CROSSING': {
+      const booth = layout.booths.find(item => item.id === issue.targetIds[0]);
+      const outlet = layout.outlets.find(item => item.id === issue.targetIds[1]);
+      if (booth && outlet) {
+        return `Reassign ${booth.name} to an outlet on the same wall, or place ${booth.name} next to ${outlet.label} so the cord avoids walkways.`;
+      }
+      return 'Plug this booth into an outlet on the same side of the room so the cord does not cross a walkway.';
+    }
+
+    case 'ACOUSTIC_CONFLICT': {
+      const stage = layout.booths.find(item => item.id === issue.targetIds[0]);
+      const quiet = layout.booths.find(item => item.id === issue.targetIds[1]);
+      if (stage && quiet) {
+        return `Move ${quiet.name} or ${stage.name} further apart so they have at least 4.0 m between edges.`;
+      }
+      return 'Place loud and quiet booths at least 4.0 m apart.';
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
 import { FloorPlan, categoryStyles, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
@@ -10,6 +10,10 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, encode
   updateSolid } from './lib/state';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
+import { facingLabel, isEditableElement, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut,
+  severityLabel } from './lib/ux';
+
+const introStorageKey = 'clearfloor.introDismissed';
 
 interface Banner {
   message: string;
@@ -37,6 +41,23 @@ function initialLayout(): { layout: Layout; banner: Banner | null } {
   return { layout: presetA(), banner: null };
 }
 
+function initialShowIntro(): boolean {
+  try {
+    return window.localStorage.getItem(introStorageKey) !== '1';
+  } catch {
+    return true;
+  }
+}
+
+function persistIntroDismissed(dismissed: boolean) {
+  try {
+    if (dismissed) window.localStorage.setItem(introStorageKey, '1');
+    else window.localStorage.removeItem(introStorageKey);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
 function firstFreeSpot(layout: Layout, size: number): Rect | null {
   const { widthCells, heightCells } = layout.room;
   for (let y = 0; y <= heightCells - size; y++) {
@@ -61,25 +82,62 @@ function formatLoad(load: OutletLoad): string {
   return `${load.loadWatts} W / ${load.limitWatts} W (${load.percent.toFixed(1)}%)`;
 }
 
-function IssueList({ issues, onSelect }: { issues: AuditIssue[]; onSelect?: (issue: AuditIssue) => void }) {
-  if (!issues.length) return <p className="clear-result">All six audit rules passed.</p>;
+function MapLegend({ showReach, hasErrors, hasWarnings, compact = false }: {
+  showReach: boolean;
+  hasErrors: boolean;
+  hasWarnings: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <ul className={`map-legend${compact ? ' compact-legend' : ''}`} aria-label="Floor plan legend">
+      {categories.map(category => (
+        <li key={category}><span className={`swatch ${categoryStyles[category]}`} />{category}</li>
+      ))}
+      <li><span className="swatch obstacle" />Obstacle</li>
+      <li><span className="swatch entrance" />Entrance</li>
+      <li><span className="swatch fire_exit" />Fire exit</li>
+      <li><span className="swatch outlet-swatch" />Outlet</li>
+      {showReach && <li><span className="swatch reach-swatch" />Wheelchair reach</li>}
+      {(hasErrors || !compact) && <li><span className="swatch error-swatch" />Blocked / Unreachable</li>}
+      {(hasWarnings || !compact) && <li><span className="swatch warning-swatch" />Pinch / Cord warning</li>}
+    </ul>
+  );
+}
+
+function IssueList({ layout, issues, onSelect }: {
+  layout: Layout;
+  issues: AuditIssue[];
+  onSelect?: (issue: AuditIssue) => void;
+}) {
+  if (!issues.length) {
+    return (
+      <p className="clear-result">
+        All checks passed! Every booth is wheelchair-accessible, fire exits are clear, and electrical circuits are within capacity.
+      </p>
+    );
+  }
   return (
     <ul className="issue-list">
       {issues.map(issue => {
+        const hint = issueFixHint(issue, layout);
         const details = (
           <>
             <span className="issue-title">
-              <span className={`issue-icon ${issue.severity}`} aria-label={issue.severity}>{issue.severity === 'error' ? '!' : '△'}</span>
-              {issue.title}
+              <span className={`issue-icon ${issue.severity}`} aria-hidden="true">
+                {issue.severity === 'error' ? '!' : '△'}
+              </span>
+              <span className="issue-heading-text">{issue.title}</span>
+              <span className={`severity-tag ${issue.severity}`}>{severityLabel(issue.severity)}</span>
             </span>
             <span className="issue-message">{issue.message}</span>
+            <span className="issue-fix"><strong>Fix:</strong> {hint}</span>
           </>
         );
         return (
           <li key={issue.id}>
             {onSelect
               ? <button type="button" className="issue-entry" onClick={() => onSelect(issue)}>{details}</button>
-              : details}
+              : <div className="issue-entry static-entry">{details}</div>}
           </li>
         );
       })}
@@ -87,61 +145,191 @@ function IssueList({ issues, onSelect }: { issues: AuditIssue[]; onSelect?: (iss
   );
 }
 
-function Scoreboard({ layout, audit, onIssue }: { layout: Layout; audit: AuditResult; onIssue: (issue: AuditIssue) => void }) {
+function Scoreboard({ layout, audit, onIssue }: {
+  layout: Layout;
+  audit: AuditResult;
+  onIssue: (issue: AuditIssue) => void;
+}) {
   return (
     <section className="panel scoreboard" aria-labelledby="scoreboard-heading">
-      <h2 id="scoreboard-heading">Safety Scoreboard</h2>
-      <IssueList issues={audit.issues} onSelect={onIssue} />
-      <h3>Electrical Circuits</h3>
-      {audit.outletLoads.length === 0 && <p className="muted">No outlets in this venue.</p>}
+      <div className="scoreboard-header">
+        <h2 id="scoreboard-heading">Safety Scoreboard</h2>
+        <span className="issue-count-pill">
+          {audit.issues.length === 0 ? '0 issues' : `${audit.issues.length} ${audit.issues.length === 1 ? 'issue' : 'issues'}`}
+        </span>
+      </div>
+      <IssueList layout={layout} issues={audit.issues} onSelect={onIssue} />
+      <h3>Electrical Circuits ({layout.room.voltage} V)</h3>
+      {audit.outletLoads.length === 0 && <p className="muted">No wall outlets in this venue.</p>}
       <ul className="circuits">
-        {audit.outletLoads.map((load, index) => (
-          <li key={load.outletId}>
-            <div className="circuit-label">
-              <strong>{layout.outlets[index].label}</strong><span>{formatLoad(load)}</span>
-            </div>
-            <div className="load-track" aria-hidden="true">
-              <div className={`load-fill ${load.band}`} style={{ width: `${Math.min(100, load.percent)}%` }} />
-            </div>
-          </li>
-        ))}
+        {audit.outletLoads.map((load, index) => {
+          const outlet = layout.outlets[index];
+          const status = loadBandLabel(load.band);
+          const symbol = loadBandSymbol(load.band);
+          return (
+            <li key={load.outletId}>
+              <div className="circuit-label">
+                <span className="circuit-name-group">
+                  <strong>{outlet.label}</strong>
+                  <span className={`load-badge ${load.band}`}>
+                    <span aria-hidden="true">{symbol}</span> {status}
+                  </span>
+                </span>
+                <span className="circuit-watts">{formatLoad(load)}</span>
+              </div>
+              <div className="load-track" role="meter"
+                aria-label={`${outlet.label} load`}
+                aria-valuemin={0} aria-valuemax={100}
+                aria-valuenow={Math.round(load.percent)}
+                aria-valuetext={`${formatLoad(load)} — ${status}`}>
+                <div className={`load-fill ${load.band}`} style={{ width: `${Math.min(100, load.percent)}%` }} />
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-function PrintPacket({ layout, audit, summary }: { layout: Layout; audit: AuditResult; summary: string }) {
+function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: {
+  layout: Layout;
+  audit: AuditResult;
+  summary: string;
+  showReach: boolean;
+  isPreview: boolean;
+  onClose: () => void;
+}) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (isPreview) closeButtonRef.current?.focus();
+  }, [isPreview]);
+
+  const roomWidthM = (layout.room.widthCells * layout.room.cellSizeMeters).toFixed(1);
+  const roomHeightM = (layout.room.heightCells * layout.room.cellSizeMeters).toFixed(1);
+  const hasErrors = audit.issues.some(issue => issue.severity === 'error');
+  const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
+  const outletById = new Map(layout.outlets.map(outlet => [outlet.id, outlet]));
+  const boothById = new Map(layout.booths.map(booth => [booth.id, booth]));
+
   return (
-    <section className="print-packet">
-      <h1>{layout.title}</h1>
-      <h2>Safety Audit</h2>
-      <p>{summary}</p>
-      <IssueList issues={audit.issues} />
-      <h2>Booth Directory</h2>
-      <table>
-        <thead><tr><th>Booth</th><th>Category</th><th>Position (m)</th><th>Size (m)</th></tr></thead>
-        <tbody>
-          {layout.booths.map(booth => (
-            <tr key={booth.id}>
-              <td>{booth.name}</td><td>{booth.category}</td>
-              <td>{booth.x * .5}, {booth.y * .5}</td>
-              <td>{booth.widthCells * .5} × {booth.heightCells * .5}</td>
-            </tr>
-          ))}
-          {!layout.booths.length && <tr><td colSpan={4}>No booths in this venue.</td></tr>}
-        </tbody>
-      </table>
-      <h2>Electrical Circuits</h2>
-      <table>
-        <thead><tr><th>Outlet</th><th>Load</th><th>Band</th></tr></thead>
-        <tbody>
-          {audit.outletLoads.map((load, index) => (
-            <tr key={load.outletId}><td>{layout.outlets[index].label}</td><td>{formatLoad(load)}</td><td>{load.band}</td></tr>
-          ))}
-          {!audit.outletLoads.length && <tr><td colSpan={3}>No outlets in this venue.</td></tr>}
-        </tbody>
-      </table>
-    </section>
+    <div className={`print-shell${isPreview ? ' is-preview' : ''}`}
+      role={isPreview ? 'dialog' : undefined}
+      aria-modal={isPreview ? true : undefined}
+      aria-labelledby={isPreview ? 'print-preview-title' : undefined}>
+      {isPreview && (
+        <div className="print-preview-bar">
+          <div className="print-preview-bar-inner">
+            <div>
+              <strong id="print-preview-title">A4 Setup Packet Preview</strong>
+              <span className="muted"> Scaled floor plan, audit summary, booth directory, and circuit loads.</span>
+            </div>
+            <div className="tool-group">
+              <button type="button" className="primary-button" onClick={() => window.print()}>Print / Save PDF</button>
+              <button ref={closeButtonRef} type="button" onClick={onClose}>Close Preview</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <section className="print-packet" aria-label="Printable A4 setup packet">
+        <header className="print-header">
+          <div>
+            <p className="print-kicker">ClearFloor — Event Setup Packet</p>
+            <h1>{layout.title}</h1>
+            <p className="print-meta">
+              Room {roomWidthM} × {roomHeightM} m (0.5 m grid) • {layout.room.voltage} V / {layout.room.defaultBreakerAmps} A default breaker • {layout.booths.length} booths, {layout.outlets.length} outlets
+            </p>
+          </div>
+          <div className={`print-status ${audit.issues.length ? 'has-issues' : 'all-clear'}`}>
+            <span aria-hidden="true">{audit.issues.length ? '!' : '✓'}</span> {summary}
+          </div>
+        </header>
+
+        <div className="print-plan-frame">
+          <FloorPlan layout={layout} audit={audit} showReach={showReach} readOnly />
+          <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} compact />
+        </div>
+
+        <section className="print-section">
+          <h2>Safety Audit ({audit.issues.length === 0 ? 'All Clear' : summary})</h2>
+          <IssueList layout={layout} issues={audit.issues} />
+        </section>
+
+        <section className="print-section">
+          <h2>Booth Directory</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Booth</th>
+                <th>Category</th>
+                <th>Position (m)</th>
+                <th>Size (m)</th>
+                <th>Facing</th>
+                <th>Power</th>
+              </tr>
+            </thead>
+            <tbody>
+              {layout.booths.map(booth => {
+                const apps = layout.appliances.filter(item => item.boothId === booth.id);
+                const powerText = apps.length
+                  ? apps.map(app => `${app.applianceName} (${app.watts} W → ${outletById.get(app.outletId)?.label ?? app.outletId})`).join(', ')
+                  : 'None';
+                return (
+                  <tr key={booth.id}>
+                    <td>{booth.name}</td>
+                    <td>{booth.category}</td>
+                    <td>{(booth.x * .5).toFixed(1)}, {(booth.y * .5).toFixed(1)}</td>
+                    <td>{(booth.widthCells * .5).toFixed(1)} × {(booth.heightCells * .5).toFixed(1)}</td>
+                    <td>{facingLabel(booth.rotationDeg)}</td>
+                    <td>{powerText}</td>
+                  </tr>
+                );
+              })}
+              {!layout.booths.length && <tr><td colSpan={6}>No booths in this venue.</td></tr>}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="print-section">
+          <h2>Outlet Load Table ({layout.room.voltage} V)</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Outlet</th>
+                <th>Wall</th>
+                <th>Assigned Appliances</th>
+                <th>Load</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {audit.outletLoads.map((load, index) => {
+                const outlet = layout.outlets[index];
+                const apps = layout.appliances.filter(item => item.outletId === outlet.id);
+                const appSummary = apps.length
+                  ? apps.map(app => `${boothById.get(app.boothId)?.name ?? app.boothId}: ${app.applianceName} (${app.watts} W)`).join('; ')
+                  : 'Unused';
+                return (
+                  <tr key={load.outletId}>
+                    <td>{outlet.label}</td>
+                    <td>{outlet.wall} wall ({(outlet.offsetCells * .5).toFixed(1)} m)</td>
+                    <td>{appSummary}</td>
+                    <td>{formatLoad(load)}</td>
+                    <td>
+                      <span className={`load-badge ${load.band}`}>
+                        {loadBandSymbol(load.band)} {loadBandLabel(load.band)}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!audit.outletLoads.length && <tr><td colSpan={5}>No outlets in this venue.</td></tr>}
+            </tbody>
+          </table>
+        </section>
+      </section>
+    </div>
   );
 }
 
@@ -151,15 +339,21 @@ export default function App() {
   const [banner, setBanner] = useState<Banner | null>(initial.banner);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showReach, setShowReach] = useState(false);
+  const [showIntro, setShowIntro] = useState(initialShowIntro);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
   const planRef = useRef<SVGSVGElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const printButtonRef = useRef<HTMLButtonElement>(null);
   const drag = useRef<Drag | null>(null);
   const committed = history.present;
   const layout = useMemo(() => preview ? updateSolid(committed, preview.valid) : committed, [committed, preview]);
   const audit = useMemo(() => auditLayout(layout), [layout]);
   const selectedBooth = layout.booths.find(booth => booth.id === selectedId);
   const selectedObstacle = layout.obstacles.find(obstacle => obstacle.id === selectedId);
+  const selectedSolid = selectedBooth ?? selectedObstacle;
+  const hasErrors = audit.issues.some(issue => issue.severity === 'error');
+  const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
   const summary = audit.issues.length
     ? `${audit.issues.length} Safety ${audit.issues.length === 1 ? 'Issue' : 'Issues'} Found`
     : '100% Safe & Accessible';
@@ -185,7 +379,7 @@ export default function App() {
 
   function startDrag(event: PointerEvent<SVGGElement>, solid: Solid) {
     event.stopPropagation();
-    if (!event.isPrimary || event.button !== 0 || !planRef.current || drag.current) return;
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || !planRef.current || drag.current) return;
     const start = screenPoint(event);
     if (!start) return;
     setSelectedId(solid.id);
@@ -360,10 +554,83 @@ export default function App() {
     dispatch({ type });
   }
 
-  const selectedSolid = selectedBooth ?? selectedObstacle;
+  function dismissIntro() {
+    setShowIntro(false);
+    persistIntroDismissed(true);
+  }
+
+  function toggleIntro() {
+    setShowIntro(current => {
+      const next = !current;
+      persistIntroDismissed(!next);
+      return next;
+    });
+  }
+
+  function closePrintPreview() {
+    setPrintPreviewOpen(false);
+    window.requestAnimationFrame(() => printButtonRef.current?.focus());
+  }
+
+  // Global keyboard shortcuts (TC-23). Keep latest handlers via ref so listener stays stable.
+  const shortcutHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  shortcutHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
+    const command = resolveShortcut(event, {
+      hasSelection: Boolean(selectedSolid),
+      isEditableTarget: isEditableElement(event.target),
+      isModalOpen: printPreviewOpen,
+    });
+    if (!command) return;
+
+    switch (command.type) {
+      case 'deselect':
+        event.preventDefault();
+        if (printPreviewOpen) {
+          closePrintPreview();
+        } else {
+          clearDrag();
+          setSelectedId(null);
+        }
+        break;
+      case 'undo':
+        event.preventDefault();
+        if (history.past.length) changeHistory('undo');
+        break;
+      case 'redo':
+        event.preventDefault();
+        if (history.future.length) changeHistory('redo');
+        break;
+      case 'nudge':
+        if (selectedSolid) {
+          event.preventDefault();
+          nudge(selectedSolid, command.dx, command.dy);
+        }
+        break;
+      case 'rotate':
+        if (selectedBooth) {
+          event.preventDefault();
+          rotateBooth();
+        }
+        break;
+      case 'delete':
+        if (selectedSolid) {
+          event.preventDefault();
+          removeSolid(selectedSolid);
+        }
+        break;
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => shortcutHandlerRef.current(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <>
-      <div className="app">
+      <div className="app" aria-hidden={printPreviewOpen || undefined}>
         <header className="app-header">
           <div className="header-inner">
             <div className="brand">
@@ -390,8 +657,10 @@ export default function App() {
         <div className="toolbar-wrap">
           <div className="toolbar" role="group" aria-label="Layout tools">
             <div className="tool-group">
-              <button type="button" onClick={() => changeHistory('undo')} disabled={!history.past.length}>Undo</button>
-              <button type="button" onClick={() => changeHistory('redo')} disabled={!history.future.length}>Redo</button>
+              <button type="button" onClick={() => changeHistory('undo')} disabled={!history.past.length}
+                title="Undo (Ctrl/Cmd+Z)">Undo</button>
+              <button type="button" onClick={() => changeHistory('redo')} disabled={!history.future.length}
+                title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)">Redo</button>
               <button type="button" className="overlay-toggle" aria-pressed={showReach}
                 onClick={() => setShowReach(current => !current)}><span className="toggle-dot" />Wheelchair Overlay</button>
             </div>
@@ -400,10 +669,46 @@ export default function App() {
               <button type="button" onClick={exportJson}>Export JSON</button>
               <button type="button" onClick={() => fileInput.current?.click()}>Import JSON</button>
               <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => void importJson(event)} />
-              <button type="button" onClick={() => window.print()}>Print Packet</button>
+              <button ref={printButtonRef} type="button" onClick={() => setPrintPreviewOpen(true)}>Print Packet</button>
+              <button type="button" aria-expanded={showIntro} onClick={toggleIntro}>How it works</button>
             </div>
           </div>
         </div>
+
+        {showIntro && (
+          <section className="intro-panel" aria-labelledby="intro-heading">
+            <div className="intro-top">
+              <div>
+                <h2 id="intro-heading">How ClearFloor works</h2>
+                <p className="muted">Plan a wheelchair-accessible, fire-safe, breaker-safe event venue in three steps:</p>
+              </div>
+              <button type="button" onClick={dismissIntro}>Dismiss</button>
+            </div>
+            <ol className="intro-steps">
+              <li>
+                <span className="step-num" aria-hidden="true">1</span>
+                <div>
+                  <strong>Pick a preset</strong>
+                  <p>Explore the Gym Fair demo (3 live issues), Community Market Hall, or start from a Blank Venue.</p>
+                </div>
+              </li>
+              <li>
+                <span className="step-num" aria-hidden="true">2</span>
+                <div>
+                  <strong>Drag &amp; arrange booths</strong>
+                  <p>Drag booths on the 0.5 m grid (or nudge with arrow keys) and assign wall outlets in the Inspector.</p>
+                </div>
+              </li>
+              <li>
+                <span className="step-num" aria-hidden="true">3</span>
+                <div>
+                  <strong>Watch the live audit</strong>
+                  <p>Follow the fix hints in the Safety Scoreboard until you reach 100% Safe &amp; Accessible, then share or print.</p>
+                </div>
+              </li>
+            </ol>
+          </section>
+        )}
 
         {banner && (
           <div className={`banner${banner.warning ? ' banner-warning' : ''}`}>
@@ -428,21 +733,26 @@ export default function App() {
                 <button type="button" onClick={() => addSolid('obstacle')}>Add Obstacle</button>
               </div>
             </div>
+            {layout.booths.length === 0 && (
+              <p className="plan-empty-state">
+                No booths in this venue yet. Click <strong>Add Booth</strong> above to place your first booth, or choose a preset from the top menu.
+              </p>
+            )}
             <div className="plan-surface">
               <FloorPlan layout={layout} audit={audit} showReach={showReach} svgRef={planRef}
                 selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={setSelectedId}
                 onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge} />
             </div>
-            <ul className="map-legend" aria-label="Floor plan legend">
-              {categories.map(category => (
-                <li key={category}><span className={`swatch ${categoryStyles[category]}`} />{category}</li>
-              ))}
-              <li><span className="swatch obstacle" />Obstacle</li>
-              <li><span className="swatch entrance" />Entrance</li>
-              <li><span className="swatch fire_exit" />Fire exit</li>
-              <li><span className="swatch outlet-swatch" />Outlet</li>
-              {showReach && <li><span className="swatch reach-swatch" />Wheelchair reach</li>}
-            </ul>
+            <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} />
+            <p className="shortcuts-hint" aria-label="Keyboard shortcuts">
+              <span className="shortcuts-label">Shortcuts:</span>
+              <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Move 0.5 m</span>
+              <span><kbd>R</kbd> Rotate</span>
+              <span><kbd>Del</kbd> Delete</span>
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Z</kbd> Undo</span>
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Y</kbd> Redo</span>
+              <span><kbd>Esc</kbd> Deselect</span>
+            </p>
           </section>
 
           <aside className="sidebar" aria-label="Layout details and audit">
@@ -475,20 +785,21 @@ export default function App() {
                         </select>
                       </label>
                       <p className="inspector-dimensions">
-                        Position ({selectedBooth.x * .5}, {selectedBooth.y * .5}) m
-                        <span aria-hidden="true"> / </span>Size {selectedBooth.widthCells * .5} × {selectedBooth.heightCells * .5} m
+                        Position ({(selectedBooth.x * .5).toFixed(1)}, {(selectedBooth.y * .5).toFixed(1)}) m
+                        <span aria-hidden="true"> / </span>Size {(selectedBooth.widthCells * .5).toFixed(1)} × {(selectedBooth.heightCells * .5).toFixed(1)} m
+                        <span aria-hidden="true"> / </span>Facing {facingLabel(selectedBooth.rotationDeg)}
                       </p>
                     </>
                   )}
                   <div className="inspector-actions">
-                    {selectedBooth && <button type="button" onClick={rotateBooth}>Rotate 90°</button>}
+                    {selectedBooth && <button type="button" onClick={rotateBooth}>Rotate 90° (R)</button>}
                     <button type="button" className="delete-button" onClick={() => removeSolid(selectedSolid)}>Delete</button>
                   </div>
                   {selectedBooth && (
                     <div className="appliances">
                       <h3>Appliances</h3>
                       {!layout.appliances.some(item => item.boothId === selectedBooth.id)
-                        && <p className="muted">No appliances assigned.</p>}
+                        && <p className="muted">No appliances assigned to this booth.</p>}
                       {layout.appliances.filter(item => item.boothId === selectedBooth.id).map(appliance => (
                         <label className="field" key={appliance.id}>
                           <span>{appliance.applianceName} <span className="muted">({appliance.watts} W)</span></span>
@@ -509,6 +820,9 @@ export default function App() {
                 </>
               ) : (
                 <>
+                  <p className="muted inspector-empty">
+                    No item selected. Click or drag any booth or obstacle on the floor plan to inspect it, or adjust room settings below.
+                  </p>
                   <p className="room-info">{layout.booths.length} booths <span aria-hidden="true">/</span> {layout.doors.length} doors <span aria-hidden="true">/</span> {layout.outlets.length} outlets</p>
                   <div className="room-fields">
                     <label className="field"><span>Room width (m)</span>
@@ -564,7 +878,6 @@ export default function App() {
                         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
                     </label>
                   </div>
-                  <p className="muted inspector-help">Drag a booth or obstacle to move it. Use the arrow keys when it has focus.</p>
                 </>
               )}
             </section>
@@ -572,7 +885,14 @@ export default function App() {
           </aside>
         </main>
       </div>
-      <PrintPacket layout={layout} audit={audit} summary={summary} />
+      <PrintPacket
+        layout={layout}
+        audit={audit}
+        summary={summary}
+        showReach={showReach}
+        isPreview={printPreviewOpen}
+        onClose={closePrintPreview}
+      />
     </>
   );
 }

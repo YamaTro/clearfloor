@@ -16,15 +16,16 @@ interface Props {
   layout: Layout;
   audit: AuditResult;
   showReach: boolean;
-  selectedId: string | null;
-  invalidPreview: Solid | null;
-  svgRef: RefObject<SVGSVGElement | null>;
-  onSelect: (id: string | null) => void;
-  onDragStart: (event: PointerEvent<SVGGElement>, solid: Solid) => void;
-  onDragMove: (event: PointerEvent<SVGSVGElement>) => void;
-  onDragEnd: (event: PointerEvent<SVGSVGElement>) => void;
-  onDragCancel: (event: PointerEvent<SVGSVGElement>) => void;
-  onNudge: (solid: Solid, dx: number, dy: number) => void;
+  selectedId?: string | null;
+  invalidPreview?: Solid | null;
+  svgRef?: RefObject<SVGSVGElement | null>;
+  readOnly?: boolean;
+  onSelect?: (id: string | null) => void;
+  onDragStart?: (event: PointerEvent<SVGGElement>, solid: Solid) => void;
+  onDragMove?: (event: PointerEvent<SVGSVGElement>) => void;
+  onDragEnd?: (event: PointerEvent<SVGSVGElement>) => void;
+  onDragCancel?: (event: PointerEvent<SVGSVGElement>) => void;
+  onNudge?: (solid: Solid, dx: number, dy: number) => void;
 }
 
 function labelLines(label: string, rect: Rect): string[] {
@@ -48,7 +49,7 @@ function labelLines(label: string, rect: Rect): string[] {
   return [...lines.slice(0, rows - 1), lines[rows - 1].slice(0, columns - 1) + '…'];
 }
 
-function SolidDrawing({ solid }: { solid: Solid }) {
+function SolidDrawing({ solid, issueSeverity }: { solid: Solid; issueSeverity?: 'error' | 'warning' }) {
   const { x, y, widthCells, heightCells } = solid;
   const name = solidName(solid);
   const lines = labelLines(name, solid);
@@ -59,6 +60,8 @@ function SolidDrawing({ solid }: { solid: Solid }) {
     180: [x + widthCells / 2, y, 180],
     270: [x, y + heightCells / 2, 90],
   }[booth.rotationDeg];
+  const badgeX = x + widthCells - 0.42;
+  const badgeY = y + 0.42;
   return (
     <>
       <rect className="solid-shape" x={x} y={y} width={widthCells} height={heightCells} rx={0.11} />
@@ -71,6 +74,14 @@ function SolidDrawing({ solid }: { solid: Solid }) {
       {front && (
         <path className="front-mark" d="M-.29,-.31 H.29 L0,.03 Z"
           transform={`translate(${front[0]} ${front[1]}) rotate(${front[2]})`} />
+      )}
+      {issueSeverity && (
+        <g className={`solid-issue-badge ${issueSeverity}`} aria-hidden="true">
+          <circle cx={badgeX} cy={badgeY} r="0.34" />
+          <text x={badgeX} y={badgeY + 0.02} textAnchor="middle" dominantBaseline="central">
+            {issueSeverity === 'error' ? '!' : '△'}
+          </text>
+        </g>
       )}
     </>
   );
@@ -98,17 +109,22 @@ const directions: Record<string, [number, number]> = {
 };
 
 export function FloorPlan(props: Props) {
-  const { layout, audit, showReach, selectedId, invalidPreview, svgRef, onSelect,
-    onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge } = props;
+  const { layout, audit, showReach, selectedId = null, invalidPreview = null, svgRef, readOnly = false,
+    onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge } = props;
   const patternId = useId();
   const { widthCells: width, heightCells: height } = layout.room;
   const solids = [...layout.booths, ...layout.obstacles];
-  const issueTargets = new Set(audit.issues.flatMap(issue => issue.targetIds));
+  const issueSeverityByTarget = new Map<string, 'error' | 'warning'>();
   const warningCells = new Set<string>();
   const errorCells = new Set<string>();
   for (const issue of audit.issues) {
     const set = issue.severity === 'error' ? errorCells : warningCells;
     for (const cell of issue.cells) set.add(cellKey(cell.x, cell.y));
+    for (const id of issue.targetIds) {
+      if (issue.severity === 'error' || !issueSeverityByTarget.has(id)) {
+        issueSeverityByTarget.set(id, issue.severity);
+      }
+    }
   }
   const outline = (cells: Set<string>) => [...cells].map(key => {
     const [x, y] = key.split(',');
@@ -116,21 +132,31 @@ export function FloorPlan(props: Props) {
   }).join('');
 
   function handleKey(event: KeyboardEvent<SVGGElement>, solid: Solid) {
+    if (readOnly) return;
     const direction = directions[event.key];
-    if (direction) {
+    if (direction && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
-      onNudge(solid, ...direction);
+      event.stopPropagation();
+      onNudge?.(solid, ...direction);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(solid.id);
+      onSelect?.(solid.id);
     }
   }
 
+  const reachD = showReach ? reachPath(layout, audit.reachableCells) : '';
+
   return (
-    <svg ref={svgRef} className="floor-svg" viewBox={`-3.4 -1.65 ${width + 6.8} ${height + 3.3}`}
-      role="group" aria-label="Interactive floor plan"
-      onPointerDown={() => onSelect(null)} onPointerMove={onDragMove}
-      onPointerUp={onDragEnd} onPointerCancel={onDragCancel} onLostPointerCapture={onDragCancel}>
+    <svg ref={svgRef} className={`floor-svg${readOnly ? ' floor-svg-print' : ''}`}
+      viewBox={`-3.6 -1.85 ${width + 7.2} ${height + 3.7}`}
+      preserveAspectRatio="xMidYMid meet"
+      role={readOnly ? 'img' : 'group'}
+      aria-label={readOnly ? `${layout.title} floor plan` : 'Interactive floor plan'}
+      onPointerDown={readOnly ? undefined : () => onSelect?.(null)}
+      onPointerMove={readOnly ? undefined : onDragMove}
+      onPointerUp={readOnly ? undefined : onDragEnd}
+      onPointerCancel={readOnly ? undefined : onDragCancel}
+      onLostPointerCapture={readOnly ? undefined : onDragCancel}>
       <defs>
         <pattern id={`${patternId}-minor`} width="1" height="1" patternUnits="userSpaceOnUse">
           <path d="M0 1V0H1" className="grid-minor" />
@@ -144,9 +170,23 @@ export function FloorPlan(props: Props) {
             <path d="M0 0V.44" className={`door-hatch ${kind}`} />
           </pattern>
         ))}
+        <pattern id={`${patternId}-reach-dots`} width=".6" height=".6" patternUnits="userSpaceOnUse">
+          <rect width=".6" height=".6" className="reachable-fill" />
+          <circle cx=".3" cy=".3" r=".065" className="reachable-dot" />
+        </pattern>
+        <pattern id={`${patternId}-warning-hatch`} width=".42" height=".42"
+          patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width=".42" height=".42" className="warning-bg" />
+          <path d="M0 0V.42" className="warning-stripe" />
+        </pattern>
+        <pattern id={`${patternId}-error-hatch`} width=".4" height=".4"
+          patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+          <rect width=".4" height=".4" className="error-bg" />
+          <path d="M0 0V.4 M0 .2H.4" className="error-stripe" />
+        </pattern>
       </defs>
       <rect width={width} height={height} className="room-fill" />
-      {showReach && <path className="reachable-fill" d={reachPath(layout, audit.reachableCells)} />}
+      {showReach && reachD && <path d={reachD} fill={`url(#${patternId}-reach-dots)`} />}
       <rect width={width} height={height} fill={`url(#${patternId}-minor)`} />
       <rect width={width} height={height} fill={`url(#${patternId}-major)`} />
       <rect width={width} height={height} className="room-border" />
@@ -171,32 +211,58 @@ export function FloorPlan(props: Props) {
           </g>
         );
       })}
-      {solids.map(solid => (
-        <g key={solid.id} className={`solid ${'category' in solid ? categoryStyles[solid.category] : 'obstacle'}${selectedId === solid.id ? ' selected' : ''}`}
-          role="button" tabIndex={0} aria-label={solidName(solid)} aria-pressed={selectedId === solid.id}
-          onPointerDown={event => onDragStart(event, solid)} onKeyDown={event => handleKey(event, solid)}
-          onClick={event => {
-            if (event.detail === 0) onSelect(solid.id);
-          }}>
-          <title>{solidName(solid)}</title>
-          <SolidDrawing solid={solid} />
-        </g>
-      ))}
+      {solids.map(solid => {
+        const severity = 'category' in solid ? issueSeverityByTarget.get(solid.id) : undefined;
+        const label = severity
+          ? `${solidName(solid)} (${severity === 'error' ? 'Safety error' : 'Safety warning'})`
+          : solidName(solid);
+        return (
+          <g key={solid.id}
+            className={`solid ${'category' in solid ? categoryStyles[solid.category] : 'obstacle'}${selectedId === solid.id ? ' selected' : ''}`}
+            role={readOnly ? undefined : 'button'}
+            tabIndex={readOnly ? undefined : 0}
+            aria-label={readOnly ? undefined : label}
+            aria-pressed={readOnly ? undefined : selectedId === solid.id}
+            onPointerDown={readOnly ? undefined : event => onDragStart?.(event, solid)}
+            onKeyDown={readOnly ? undefined : event => handleKey(event, solid)}
+            onClick={readOnly ? undefined : event => {
+              if (event.detail === 0) onSelect?.(solid.id);
+            }}>
+            <title>{label}</title>
+            <SolidDrawing solid={solid} issueSeverity={severity} />
+          </g>
+        );
+      })}
       <g className="issue-map" aria-hidden="true">
-        <path className="warning-cells" d={outline(warningCells)} />
-        <path className="error-cells" d={outline(errorCells)} />
+        {warningCells.size > 0 && (
+          <path className="warning-cells" d={outline(warningCells)} fill={`url(#${patternId}-warning-hatch)`} />
+        )}
+        {errorCells.size > 0 && (
+          <path className="error-cells" d={outline(errorCells)} fill={`url(#${patternId}-error-hatch)`} />
+        )}
       </g>
       {layout.outlets.map(outlet => {
         const { x, y } = outletPoint(layout.room, outlet);
         const horizontal = outlet.wall === 'N' || outlet.wall === 'S';
-        const textX = horizontal ? x : x + (outlet.wall === 'W' ? -.35 : .35);
-        const textY = horizontal ? y + (outlet.wall === 'N' ? -.5 : .82) : y + .12;
+        const outletSeverity = issueSeverityByTarget.get(outlet.id);
+        const hasIssue = outletSeverity !== undefined;
+        const textX = horizontal ? x : x + (outlet.wall === 'W' ? -.38 : .38);
+        const textY = horizontal ? y + (outlet.wall === 'N' ? -.54 : .86) : y + .12;
+        const prefix = outletSeverity === 'error' ? '! ' : outletSeverity === 'warning' ? '△ ' : '';
+        const statusTitle = outletSeverity === 'error'
+          ? `${outlet.label} (Overloaded)`
+          : outletSeverity === 'warning'
+            ? `${outlet.label} (Cord warning)`
+            : outlet.label;
         return (
-          <g key={outlet.id} className={`outlet${issueTargets.has(outlet.id) ? ' outlet-issue' : ''}${selectedId === outlet.id ? ' selected-marker' : ''}`}>
-            <title>{outlet.label}</title>
-            <circle cx={x} cy={y} r=".19" />
+          <g key={outlet.id} className={`outlet${outletSeverity ? ` outlet-${outletSeverity}` : ''}${selectedId === outlet.id ? ' selected-marker' : ''}`}>
+            <title>{statusTitle}</title>
+            {hasIssue && <circle className="outlet-ring" cx={x} cy={y} r=".36" />}
+            <circle cx={x} cy={y} r=".2" />
             <text className="wall-label" x={textX} y={textY}
-              textAnchor={horizontal ? 'middle' : outlet.wall === 'W' ? 'end' : 'start'}>{outlet.label}</text>
+              textAnchor={horizontal ? 'middle' : outlet.wall === 'W' ? 'end' : 'start'}>
+              {prefix}{outlet.label}
+            </text>
           </g>
         );
       })}
