@@ -4,10 +4,10 @@ import { FloorPlan, categoryStyles, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
 import { auditLayout, canPlace } from './lib/audit';
 import { presetA, presets } from './lib/presets';
-import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, encodeLayoutToHash,
-  exportLayoutToJson, historyReducer, importLayoutFromJson, maxHashPayloadLength, maxRoomHeightCells,
-  maxRoomWidthCells, minRoomHeightCells, minRoomWidthCells, moveSolid, resizeRoom, rotateBoothInLayout,
-  updateSolid } from './lib/state';
+import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, encodeLayoutToHash,
+  exportLayoutToJson, historyReducer, importLayoutFromJson, isValidBreakerAmps, maxHashPayloadLength,
+  maxRoomHeightCells, maxRoomWidthCells, minRoomHeightCells, minRoomWidthCells, moveSolid,
+  reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
 import { facingLabel, isEditableElement, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut,
@@ -145,18 +145,25 @@ function IssueList({ layout, issues, onSelect }: {
   );
 }
 
-function Scoreboard({ layout, audit, onIssue }: {
+function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
   layout: Layout;
   audit: AuditResult;
   onIssue: (issue: AuditIssue) => void;
+  onOpenAuditGuide: (opener: HTMLButtonElement) => void;
 }) {
   return (
     <section className="panel scoreboard" aria-labelledby="scoreboard-heading">
       <div className="scoreboard-header">
         <h2 id="scoreboard-heading">Safety Scoreboard</h2>
-        <span className="issue-count-pill">
-          {audit.issues.length === 0 ? '0 issues' : `${audit.issues.length} ${audit.issues.length === 1 ? 'issue' : 'issues'}`}
-        </span>
+        <div className="scoreboard-header-actions">
+          <span className="issue-count-pill">
+            {audit.issues.length === 0 ? '0 issues' : `${audit.issues.length} ${audit.issues.length === 1 ? 'issue' : 'issues'}`}
+          </span>
+          <button type="button" className="text-link-button"
+            onClick={event => onOpenAuditGuide(event.currentTarget)}>
+            How audits work
+          </button>
+        </div>
       </div>
       <IssueList layout={layout} issues={audit.issues} onSelect={onIssue} />
       <h3>Electrical Circuits ({layout.room.voltage} V)</h3>
@@ -189,6 +196,86 @@ function Scoreboard({ layout, audit, onIssue }: {
         })}
       </ul>
     </section>
+  );
+}
+
+function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (open) closeButtonRef.current?.focus();
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-backdrop" role="presentation"
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="audit-guide-title">
+        <div className="modal-header">
+          <div>
+            <p className="modal-kicker">Transparent Safety Engine</p>
+            <h2 id="audit-guide-title">How the audits work</h2>
+          </div>
+          <button ref={closeButtonRef} type="button" onClick={onClose}>Close</button>
+        </div>
+        <p className="modal-intro">
+          Every time you drag a booth or reassign an outlet, ClearFloor runs six deterministic checks locally in your browser with zero server calls.
+        </p>
+        <div className="audit-guide-grid">
+          <article className="audit-guide-item">
+            <h3>0.5 m Grid Model</h3>
+            <p>
+              The floor is divided into discrete <strong>0.5 m × 0.5 m</strong> cells. Booths, obstacles, doors, and outlets snap to whole-cell coordinates, eliminating floating-point drift and keeping a full audit pass under 10 ms on a 40 × 28 cell (20 × 14 m) gym.
+            </p>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Wheelchair Clearance BFS (3 × 3 Cells / 1.5 m)</h3>
+            <p>
+              A wheelchair turning and travel footprint is modeled as a clear <strong>3 × 3 cell (1.5 × 1.5 m)</strong> square with zero solids inside. Breadth-First Search (BFS) starts from every clear 3 × 3 footprint fully inside an entrance zone and steps one cell at a time north, south, east, or west. The green overlay marks the union of all visited footprints. Each booth passes when at least 2 cells immediately outside its front edge (or 1 cell for a 1-cell-wide front) are reached.
+            </p>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Pinch Points (Narrow Aisles)</h3>
+            <p>
+              If two non-touching booths or obstacles overlap along one axis with a <strong>1-cell (0.5 m) or 2-cell (1.0 m)</strong> open gap between them—and open cells exist at both ends of that gap—ClearFloor raises one pinch-point warning for the pair. Flush neighbors (0 m gap) and dead ends are ignored.
+            </p>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Fire-Exit Clear Zones</h3>
+            <p>
+              Every fire exit reserves a <strong>1.5 m deep (3-cell)</strong> clear zone directly inside the doorway across its width. If any booth or obstacle enters that zone, or if no BFS-reachable 3 × 3 wheelchair footprint can fit inside it, ClearFloor raises an error.
+            </p>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Breaker Load Bands</h3>
+            <p>
+              For each wall outlet, ClearFloor totals its assigned appliance watts against <strong>voltage × breaker amps</strong> (default 100 V × 15 A = 1,500 W; switchable to 120 V or 230 V):
+            </p>
+            <ul className="band-list">
+              <li><span className="load-badge green">✓ OK</span> <strong>&le; 80%</strong> — safe continuous-load headroom</li>
+              <li><span className="load-badge amber">△ High load</span> <strong>&gt; 80% to 100%</strong> — caution, within breaker rating</li>
+              <li><span className="load-badge red">! Overloaded</span> <strong>&gt; 100%</strong> — breaker overload error</li>
+            </ul>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Cord Walkway Crossings</h3>
+            <p>
+              Each powered appliance is checked along the straight line from its booth center to its assigned wall outlet midpoint. Using exact segment-to-cell intersection, ClearFloor raises one trip-hazard warning if that line crosses any open, BFS-reachable floor cell.
+            </p>
+          </article>
+          <article className="audit-guide-item">
+            <h3>Loud / Quiet 4.0 m Separation</h3>
+            <p>
+              Between every <strong>Stage/Loud</strong> booth and every <strong>Quiet/Sensory</strong> booth, ClearFloor measures the shortest edge-to-edge Euclidean distance in meters. Pairs closer than <strong>4.0 m</strong> (8 cells) trigger an acoustic warning; 4.0 m and above pass.
+            </p>
+          </article>
+        </div>
+        <p className="modal-footnote muted">
+          Model assumptions: booths and obstacles are axis-aligned rectangles, cords follow straight paths, and acoustic distance assumes an open hall without wall attenuation.
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -341,10 +428,12 @@ export default function App() {
   const [showReach, setShowReach] = useState(false);
   const [showIntro, setShowIntro] = useState(initialShowIntro);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const [auditGuideOpen, setAuditGuideOpen] = useState(false);
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
   const planRef = useRef<SVGSVGElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const printButtonRef = useRef<HTMLButtonElement>(null);
+  const auditGuideOpenerRef = useRef<HTMLButtonElement | null>(null);
   const drag = useRef<Drag | null>(null);
   const committed = history.present;
   const layout = useMemo(() => preview ? updateSolid(committed, preview.valid) : committed, [committed, preview]);
@@ -352,6 +441,12 @@ export default function App() {
   const selectedBooth = layout.booths.find(booth => booth.id === selectedId);
   const selectedObstacle = layout.obstacles.find(obstacle => obstacle.id === selectedId);
   const selectedSolid = selectedBooth ?? selectedObstacle;
+  const selectedOutlet = selectedSolid ? undefined : layout.outlets.find(outlet => outlet.id === selectedId);
+  const selectedDoor = selectedSolid || selectedOutlet ? undefined : layout.doors.find(door => door.id === selectedId);
+  const selectedOutletLoad = selectedOutlet
+    ? audit.outletLoads.find(load => load.outletId === selectedOutlet.id)
+    : undefined;
+  const isModalOpen = printPreviewOpen || auditGuideOpen;
   const hasErrors = audit.issues.some(issue => issue.severity === 'error');
   const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
   const summary = audit.issues.length
@@ -384,7 +479,11 @@ export default function App() {
     if (!start) return;
     setSelectedId(solid.id);
     drag.current = { pointerId: event.pointerId, solid, start, lastValid: solid };
-    planRef.current.setPointerCapture(event.pointerId);
+    try {
+      planRef.current.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic or unsupported pointer capture environments.
+    }
   }
 
   function dragPosition(event: PointerEvent<SVGSVGElement>, active: Drag): Solid | null {
@@ -491,9 +590,7 @@ export default function App() {
 
   function removeSolid(solid: Solid) {
     clearDrag();
-    edit(current => 'name' in solid ? deleteBooth(current, solid.id) : {
-      ...current, obstacles: current.obstacles.filter(obstacle => obstacle.id !== solid.id),
-    });
+    edit(current => 'name' in solid ? deleteBooth(current, solid.id) : deleteObstacle(current, solid.id));
     setSelectedId(null);
   }
 
@@ -540,6 +637,8 @@ export default function App() {
         return;
       }
       clearDrag();
+      setPrintPreviewOpen(false);
+      setAuditGuideOpen(false);
       setSelectedId(null);
       edit(() => imported);
       setBanner({ message: `Imported ${imported.title}.` });
@@ -567,10 +666,52 @@ export default function App() {
     });
   }
 
+  function openAuditGuide(opener: HTMLButtonElement) {
+    clearDrag();
+    auditGuideOpenerRef.current = opener;
+    setPrintPreviewOpen(false);
+    setAuditGuideOpen(true);
+  }
+
+  function closeAuditGuide() {
+    setAuditGuideOpen(false);
+    window.requestAnimationFrame(() => auditGuideOpenerRef.current?.focus());
+  }
+
+  function openPrintPreview() {
+    clearDrag();
+    setAuditGuideOpen(false);
+    setPrintPreviewOpen(true);
+  }
+
   function closePrintPreview() {
     setPrintPreviewOpen(false);
     window.requestAnimationFrame(() => printButtonRef.current?.focus());
   }
+
+  // Restore shared layout when a #l=... link is pasted or navigated in an already-open tab.
+  const hashChangeRef = useRef<() => void>(() => {});
+  hashChangeRef.current = () => {
+    const hash = window.location.hash;
+    if (!hash.startsWith('#l=')) return;
+    clearDrag();
+    setPrintPreviewOpen(false);
+    setAuditGuideOpen(false);
+    const shared = decodeLayoutFromHash(hash);
+    if (shared) {
+      setSelectedId(null);
+      edit(() => shared);
+      setBanner({ message: `Loaded shared layout: ${shared.title}.` });
+    } else {
+      setBanner({ message: 'This share link could not be read. Your current layout was kept.', warning: true });
+    }
+  };
+
+  useEffect(() => {
+    const onHashChange = () => hashChangeRef.current();
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Global keyboard shortcuts (TC-23). Keep latest handlers via ref so listener stays stable.
   const shortcutHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -579,7 +720,7 @@ export default function App() {
     const command = resolveShortcut(event, {
       hasSelection: Boolean(selectedSolid),
       isEditableTarget: isEditableElement(event.target),
-      isModalOpen: printPreviewOpen,
+      isModalOpen,
     });
     if (!command) return;
 
@@ -588,6 +729,8 @@ export default function App() {
         event.preventDefault();
         if (printPreviewOpen) {
           closePrintPreview();
+        } else if (auditGuideOpen) {
+          closeAuditGuide();
         } else {
           clearDrag();
           setSelectedId(null);
@@ -630,7 +773,7 @@ export default function App() {
 
   return (
     <>
-      <div className="app" aria-hidden={printPreviewOpen || undefined}>
+      <div className="app" aria-hidden={isModalOpen || undefined}>
         <header className="app-header">
           <div className="header-inner">
             <div className="brand">
@@ -669,8 +812,11 @@ export default function App() {
               <button type="button" onClick={exportJson}>Export JSON</button>
               <button type="button" onClick={() => fileInput.current?.click()}>Import JSON</button>
               <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => void importJson(event)} />
-              <button ref={printButtonRef} type="button" onClick={() => setPrintPreviewOpen(true)}>Print Packet</button>
-              <button type="button" aria-expanded={showIntro} onClick={toggleIntro}>How it works</button>
+              <button ref={printButtonRef} type="button" onClick={openPrintPreview}>Print Packet</button>
+              <button type="button" aria-expanded={showIntro} onClick={toggleIntro}>Quick start</button>
+              <button type="button" aria-haspopup="dialog" onClick={event => openAuditGuide(event.currentTarget)}>
+                How the audits work
+              </button>
             </div>
           </div>
         </div>
@@ -762,7 +908,8 @@ export default function App() {
                 <>
                   <label className="field">
                     <span>{selectedBooth ? 'Booth name' : 'Obstacle label'}</span>
-                    <input key={`${selectedSolid.id}:${solidName(selectedSolid)}`} defaultValue={solidName(selectedSolid)}
+                    <input key={`${selectedSolid.id}:${solidName(selectedSolid)}`} maxLength={40}
+                      defaultValue={solidName(selectedSolid)}
                       onBlur={event => {
                         const value = event.currentTarget.value.trim();
                         event.currentTarget.value = value || solidName(selectedSolid);
@@ -806,10 +953,7 @@ export default function App() {
                           <select aria-label={`${appliance.applianceName} outlet`} value={appliance.outletId}
                             onChange={event => {
                               const outletId = event.currentTarget.value;
-                              edit(current => ({
-                                ...current,
-                                appliances: current.appliances.map(item => item.id === appliance.id ? { ...item, outletId } : item),
-                              }));
+                              edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
                             }}>
                             {layout.outlets.map(outlet => <option key={outlet.id} value={outlet.id}>{outlet.label}</option>)}
                           </select>
@@ -817,6 +961,59 @@ export default function App() {
                       ))}
                     </div>
                   )}
+                </>
+              ) : selectedOutlet && selectedOutletLoad ? (
+                <>
+                  <div className="inspector-selected-head">
+                    <h3>{selectedOutlet.label}</h3>
+                    <span className={`load-badge ${selectedOutletLoad.band}`}>
+                      <span aria-hidden="true">{loadBandSymbol(selectedOutletLoad.band)}</span> {loadBandLabel(selectedOutletLoad.band)}
+                    </span>
+                  </div>
+                  <p className="inspector-dimensions">
+                    {selectedOutlet.wall} wall ({(selectedOutlet.offsetCells * .5).toFixed(1)} m)
+                    <span aria-hidden="true"> / </span>{formatLoad(selectedOutletLoad)}
+                  </p>
+                  <div className="appliances">
+                    <h3>Connected appliances</h3>
+                    {!layout.appliances.some(item => item.outletId === selectedOutlet.id)
+                      && <p className="muted">No appliances plugged into this outlet.</p>}
+                    {layout.appliances.filter(item => item.outletId === selectedOutlet.id).map(appliance => {
+                      const boothName = layout.booths.find(booth => booth.id === appliance.boothId)?.name ?? appliance.boothId;
+                      return (
+                        <label className="field" key={appliance.id}>
+                          <span>{boothName} — {appliance.applianceName} <span className="muted">({appliance.watts} W)</span></span>
+                          <select aria-label={`${boothName} ${appliance.applianceName} outlet`} value={appliance.outletId}
+                            onChange={event => {
+                              const outletId = event.currentTarget.value;
+                              edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
+                            }}>
+                            {layout.outlets.map(outlet => <option key={outlet.id} value={outlet.id}>{outlet.label}</option>)}
+                          </select>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="inspector-actions">
+                    <button type="button" onClick={() => setSelectedId(null)}>Back to room settings</button>
+                  </div>
+                </>
+              ) : selectedDoor ? (
+                <>
+                  <div className="inspector-selected-head">
+                    <h3>{selectedDoor.label}</h3>
+                    <span className="issue-count-pill">{selectedDoor.kind === 'fire_exit' ? 'Fire exit' : 'Entrance'}</span>
+                  </div>
+                  <p className="inspector-dimensions">
+                    {selectedDoor.wall} wall ({(selectedDoor.offsetCells * .5).toFixed(1)} m)
+                    <span aria-hidden="true"> / </span>Width {(selectedDoor.widthCells * .5).toFixed(1)} m
+                  </p>
+                  <p className="muted">
+                    Keep the 1.5 m deep clear zone directly inside this doorway free of booths and obstacles, and connected to the main entrance by a 1.5 m wheelchair path.
+                  </p>
+                  <div className="inspector-actions">
+                    <button type="button" onClick={() => setSelectedId(null)}>Back to room settings</button>
+                  </div>
                 </>
               ) : (
                 <>
@@ -836,6 +1033,8 @@ export default function App() {
                           const cells = Math.round(meters / committed.room.cellSizeMeters);
                           if (!Number.isFinite(meters) || !applyRoomSize(cells, committed.room.heightCells)) {
                             event.currentTarget.value = String(committed.room.widthCells * committed.room.cellSizeMeters);
+                          } else {
+                            event.currentTarget.value = String(cells * committed.room.cellSizeMeters);
                           }
                         }}
                         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
@@ -851,6 +1050,8 @@ export default function App() {
                           const cells = Math.round(meters / committed.room.cellSizeMeters);
                           if (!Number.isFinite(meters) || !applyRoomSize(committed.room.widthCells, cells)) {
                             event.currentTarget.value = String(committed.room.heightCells * committed.room.cellSizeMeters);
+                          } else {
+                            event.currentTarget.value = String(cells * committed.room.cellSizeMeters);
                           }
                         }}
                         onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
@@ -864,13 +1065,15 @@ export default function App() {
                       </select>
                     </label>
                     <label className="field"><span>Default breaker (A)</span>
-                      <input key={layout.room.defaultBreakerAmps} type="number" step="any" defaultValue={layout.room.defaultBreakerAmps}
+                      <input key={layout.room.defaultBreakerAmps} type="number" min={1} step="any"
+                        defaultValue={layout.room.defaultBreakerAmps}
                         onBlur={event => {
                           const amps = event.currentTarget.valueAsNumber;
-                          if (amps > 0 && Number.isFinite(amps * 230)) {
+                          if (isValidBreakerAmps(amps)) {
                             if (amps !== committed.room.defaultBreakerAmps) {
                               edit(current => ({ ...current, room: { ...current.room, defaultBreakerAmps: amps } }));
                             }
+                            event.currentTarget.value = String(amps);
                           } else {
                             event.currentTarget.value = String(committed.room.defaultBreakerAmps);
                           }
@@ -881,10 +1084,11 @@ export default function App() {
                 </>
               )}
             </section>
-            <Scoreboard layout={layout} audit={audit} onIssue={selectIssue} />
+            <Scoreboard layout={layout} audit={audit} onIssue={selectIssue} onOpenAuditGuide={openAuditGuide} />
           </aside>
         </main>
       </div>
+      <AuditGuideModal open={auditGuideOpen} onClose={closeAuditGuide} />
       <PrintPacket
         layout={layout}
         audit={audit}

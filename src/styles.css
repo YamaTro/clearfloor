@@ -319,10 +319,33 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .5rem;
+  flex-wrap: wrap;
+  gap: .4rem .5rem;
   margin-bottom: .55rem;
 }
 .scoreboard-header h2 { margin-bottom: 0; }
+.scoreboard-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: .42rem;
+}
+.text-link-button {
+  min-block-size: 28px;
+  padding: .16rem .45rem;
+  border-color: #c5dad6;
+  background: #f2f8f6;
+  color: var(--teal);
+  font-size: .73rem;
+  font-weight: 680;
+}
+.inspector-selected-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .25rem;
+}
+.inspector-selected-head h3 { font-size: .95rem; }
 .issue-count-pill {
   font-size: .73rem;
   font-weight: 700;
@@ -393,6 +416,69 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .load-fill.red {
   background: repeating-linear-gradient(-45deg, #9d1f39 0 4px, #d94d66 4px 8px);
 }
+
+/* Accessible modal dialog ("How the audits work") */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: start center;
+  overflow-y: auto;
+  padding: 2rem 1rem 2.5rem;
+  background: rgba(16, 36, 44, .72);
+}
+.modal-card {
+  width: min(760px, 100%);
+  padding: 1.25rem 1.35rem;
+  border: 1px solid #9ec2bc;
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .28);
+}
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .8rem;
+  padding-bottom: .75rem;
+  border-bottom: 1px solid var(--line);
+}
+.modal-kicker {
+  font-size: .72rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--teal);
+}
+.modal-header h2 { font-size: 1.28rem; margin-top: .14rem; }
+.modal-intro { margin: .8rem 0 .95rem; font-size: .88rem; color: #2b4850; }
+.audit-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.audit-guide-item {
+  padding: .75rem .85rem;
+  border: 1px solid #d5e4e1;
+  border-radius: 8px;
+  background: #f6faf9;
+}
+.audit-guide-item:first-child { grid-column: 1 / -1; }
+.audit-guide-item h3 { margin-bottom: .32rem; color: #0e4a42; font-size: .9rem; }
+.audit-guide-item p { font-size: .81rem; color: #2b464e; line-height: 1.48; }
+.band-list {
+  list-style: none;
+  margin: .45rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .3rem;
+  font-size: .79rem;
+  color: #2b464e;
+}
+.band-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem; }
+.modal-footnote { margin-top: .85rem; padding-top: .65rem; border-top: 1px solid var(--line); }
 
 /* On-screen print preview & A4 print packet */
 .print-shell { display: none; }
@@ -468,6 +554,8 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 @media (max-width: 768px) {
   .workspace { grid-template-columns: minmax(0, 1fr); padding-top: .85rem; }
   .intro-steps { grid-template-columns: 1fr; }
+  .audit-guide-grid { grid-template-columns: 1fr; }
+  .modal-card { padding: 1rem; }
   .header-inner { gap: .68rem 1rem; }
   .brand { width: 100%; }
   .plan-heading { padding: .75rem; }
@@ -491,7 +579,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   @page { size: A4 portrait; margin: 12mm; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   :root { background: white; color: black; }
-  .app, .print-preview-bar { display: none !important; }
+  .app, .print-preview-bar, .modal-backdrop { display: none !important; }
   .print-shell, .print-shell.is-preview {
     display: block !important;
     position: static !important;

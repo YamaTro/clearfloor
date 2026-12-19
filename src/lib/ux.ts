@@ -164,6 +164,9 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
     case 'UNREACHABLE_BOOTH': {
       const booth = layout.booths.find(item => item.id === issue.targetIds[0]);
       if (!booth) return 'Widen the walkway to at least 1.5 m (3 grid squares) from an entrance.';
+      if (!layout.doors.some(door => door.kind === 'entrance')) {
+        return `Add an entrance to the venue so visitors have a 1.5 m route to ${booth.name}.`;
+      }
       if (isFrontAgainstWall(layout, booth)) {
         return `Rotate ${booth.name} (press R) so its front edge faces open floor space.`;
       }

@@ -284,6 +284,37 @@ describe('acoustic proximity and venue presets', () => {
     expect(auditLayout(presetC()).issues).toHaveLength(0);
   });
 
+  it('handles an completely empty layout, a very small 2x2 room, and a max 60x40 room cleanly', () => {
+    const empty: Layout = {
+      schemaVersion: 1,
+      title: 'Empty Room',
+      presetId: 'custom',
+      room: { widthCells: 16, heightCells: 12, cellSizeMeters: 0.5, voltage: 100, defaultBreakerAmps: 15 },
+      booths: [], obstacles: [], doors: [], outlets: [], appliances: [],
+    };
+    const emptyAudit = auditLayout(empty);
+    expect(emptyAudit.issues).toEqual([]);
+    expect(emptyAudit.reachableCells.size).toBe(0);
+    expect(emptyAudit.outletLoads).toEqual([]);
+
+    const tiny: Layout = {
+      ...empty,
+      room: { ...empty.room, widthCells: 2, heightCells: 2 },
+      booths: [{ id: 'b1', name: 'Mini Desk', category: 'Info', x: 0, y: 0, widthCells: 1, heightCells: 1, rotationDeg: 0 }],
+    };
+    const tinyAudit = auditLayout(tiny);
+    expect(tinyAudit.reachableCells.size).toBe(0);
+    expect(tinyAudit.issues.map(issue => issue.ruleCode)).toEqual(['UNREACHABLE_BOOTH']);
+
+    const large: Layout = {
+      ...presetC(),
+      room: { ...presetC().room, widthCells: 60, heightCells: 40 },
+    };
+    const largeAudit = auditLayout(large);
+    expect(largeAudit.issues).toEqual([]);
+    expect(largeAudit.reachableCells.size).toBe(60 * 40);
+  });
+
   it('each preset factory returns an independently editable layout', () => {
     for (const create of [presetA, presetB, presetC]) {
       const layout = create();

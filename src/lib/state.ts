@@ -27,14 +27,14 @@ function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function isAmps(value: unknown): value is number {
+export function isValidBreakerAmps(value: unknown): value is number {
   return isNumber(value) && value > 0 && value * 100 > 0 && Number.isFinite(value * 230);
 }
 
 function isRoom(value: unknown): value is Room {
   return isRecord(value) && isInteger(value.widthCells, 1) && isInteger(value.heightCells, 1)
     && value.widthCells * value.heightCells <= maxRoomCells && value.cellSizeMeters === 0.5
-    && voltages.some(voltage => voltage === value.voltage) && isAmps(value.defaultBreakerAmps);
+    && voltages.some(voltage => voltage === value.voltage) && isValidBreakerAmps(value.defaultBreakerAmps);
 }
 
 function isRect(value: Record<string, unknown>, room: Room): value is Record<string, unknown> & Rect {
@@ -100,7 +100,7 @@ function isOutlet(value: unknown, room: Room): value is Outlet {
   const wall = walls.find(wall => wall === value.wall);
   return wall !== undefined && isId(value.id) && typeof value.label === 'string'
     && isInteger(value.offsetCells, 0) && value.offsetCells < wallLength(room, wall)
-    && (value.breakerAmps === null || isAmps(value.breakerAmps));
+    && (value.breakerAmps === null || isValidBreakerAmps(value.breakerAmps));
 }
 
 function isAppliance(value: unknown, boothIds: Set<string>, outletIds: Set<string>): value is Appliance {
@@ -178,6 +178,7 @@ export function decodeLayoutFromHash(hash: string): Layout | null {
 }
 
 export function deleteBooth(layout: Layout, id: string): Layout {
+  if (!layout.booths.some(booth => booth.id === id)) return layout;
   return {
     ...layout,
     booths: layout.booths.filter(booth => booth.id !== id),
@@ -185,12 +186,31 @@ export function deleteBooth(layout: Layout, id: string): Layout {
   };
 }
 
+export function deleteObstacle(layout: Layout, id: string): Layout {
+  if (!layout.obstacles.some(obstacle => obstacle.id === id)) return layout;
+  return {
+    ...layout,
+    obstacles: layout.obstacles.filter(obstacle => obstacle.id !== id),
+  };
+}
+
 export function deleteOutlet(layout: Layout, id: string): Layout {
+  if (!layout.outlets.some(outlet => outlet.id === id)) return layout;
   // Day 1 removes assignments with the outlet instead of keeping unassigned appliances.
   return {
     ...layout,
     outlets: layout.outlets.filter(outlet => outlet.id !== id),
     appliances: layout.appliances.filter(appliance => appliance.outletId !== id),
+  };
+}
+
+export function reassignApplianceOutlet(layout: Layout, applianceId: string, outletId: string): Layout {
+  if (!layout.outlets.some(outlet => outlet.id === outletId)) return layout;
+  const current = layout.appliances.find(item => item.id === applianceId);
+  if (!current || current.outletId === outletId) return layout;
+  return {
+    ...layout,
+    appliances: layout.appliances.map(item => item.id === applianceId ? { ...item, outletId } : item),
   };
 }
 
@@ -238,28 +258,36 @@ export function rotateBoothInLayout(layout: Layout, boothId: string): Layout | n
   return updateSolid(layout, next);
 }
 
-export function minRoomSize(layout: Layout): { minWidthCells: number; minHeightCells: number } {
-  let minWidthCells = minRoomWidthCells;
-  let minHeightCells = minRoomHeightCells;
+function occupiedRoomSize(layout: Layout): { occupiedWidthCells: number; occupiedHeightCells: number } {
+  let occupiedWidthCells = 0;
+  let occupiedHeightCells = 0;
   for (const solid of [...layout.booths, ...layout.obstacles]) {
-    minWidthCells = Math.max(minWidthCells, solid.x + solid.widthCells);
-    minHeightCells = Math.max(minHeightCells, solid.y + solid.heightCells);
+    occupiedWidthCells = Math.max(occupiedWidthCells, solid.x + solid.widthCells);
+    occupiedHeightCells = Math.max(occupiedHeightCells, solid.y + solid.heightCells);
   }
   for (const door of layout.doors) {
     if (door.wall === 'N' || door.wall === 'S') {
-      minWidthCells = Math.max(minWidthCells, door.offsetCells + door.widthCells + 1);
+      occupiedWidthCells = Math.max(occupiedWidthCells, door.offsetCells + door.widthCells + 1);
     } else {
-      minHeightCells = Math.max(minHeightCells, door.offsetCells + door.widthCells + 1);
+      occupiedHeightCells = Math.max(occupiedHeightCells, door.offsetCells + door.widthCells + 1);
     }
   }
   for (const outlet of layout.outlets) {
     if (outlet.wall === 'N' || outlet.wall === 'S') {
-      minWidthCells = Math.max(minWidthCells, outlet.offsetCells + 1);
+      occupiedWidthCells = Math.max(occupiedWidthCells, outlet.offsetCells + 1);
     } else {
-      minHeightCells = Math.max(minHeightCells, outlet.offsetCells + 1);
+      occupiedHeightCells = Math.max(occupiedHeightCells, outlet.offsetCells + 1);
     }
   }
-  return { minWidthCells, minHeightCells };
+  return { occupiedWidthCells, occupiedHeightCells };
+}
+
+export function minRoomSize(layout: Layout): { minWidthCells: number; minHeightCells: number } {
+  const { occupiedWidthCells, occupiedHeightCells } = occupiedRoomSize(layout);
+  return {
+    minWidthCells: Math.max(minRoomWidthCells, occupiedWidthCells),
+    minHeightCells: Math.max(minRoomHeightCells, occupiedHeightCells),
+  };
 }
 
 export type RoomResizeResult =
@@ -267,20 +295,28 @@ export type RoomResizeResult =
   | { ok: false; minWidthCells: number; minHeightCells: number; error: string };
 
 export function resizeRoom(layout: Layout, widthCells: number, heightCells: number): RoomResizeResult {
-  const { minWidthCells, minHeightCells } = minRoomSize(layout);
+  const { occupiedWidthCells, occupiedHeightCells } = occupiedRoomSize(layout);
+  const minWidthCells = Math.max(minRoomWidthCells, occupiedWidthCells);
+  const minHeightCells = Math.max(minRoomHeightCells, occupiedHeightCells);
+  const step = layout.room.cellSizeMeters;
   if (!Number.isInteger(widthCells) || !Number.isInteger(heightCells)
+    || widthCells < 1 || heightCells < 1
     || widthCells > maxRoomWidthCells || heightCells > maxRoomHeightCells) {
-    const step = layout.room.cellSizeMeters;
     return {
       ok: false, minWidthCells, minHeightCells,
       error: `Room size must stay between ${(minRoomWidthCells * step).toFixed(1)} × ${(minRoomHeightCells * step).toFixed(1)} m and ${(maxRoomWidthCells * step).toFixed(1)} × ${(maxRoomHeightCells * step).toFixed(1)} m.`,
     };
   }
   if (widthCells < minWidthCells || heightCells < minHeightCells) {
-    const step = layout.room.cellSizeMeters;
+    if (widthCells < occupiedWidthCells || heightCells < occupiedHeightCells) {
+      return {
+        ok: false, minWidthCells, minHeightCells,
+        error: `Cannot shrink below ${(minWidthCells * step).toFixed(1)} m × ${(minHeightCells * step).toFixed(1)} m while items occupy that area.`,
+      };
+    }
     return {
       ok: false, minWidthCells, minHeightCells,
-      error: `Cannot shrink below ${(minWidthCells * step).toFixed(1)} m × ${(minHeightCells * step).toFixed(1)} m while items occupy that area.`,
+      error: `Room size must stay between ${(minRoomWidthCells * step).toFixed(1)} × ${(minRoomHeightCells * step).toFixed(1)} m and ${(maxRoomWidthCells * step).toFixed(1)} × ${(maxRoomHeightCells * step).toFixed(1)} m.`,
     };
   }
   if (widthCells === layout.room.widthCells && heightCells === layout.room.heightCells) {

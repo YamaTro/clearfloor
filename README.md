@@ -1,30 +1,75 @@
 # ClearFloor
 
-ClearFloor is a browser-only floor-plan designer for student and community fairs. Arrange booths on a half-meter grid and see how each edit affects wheelchair routes, fire-exit access, electrical loads, and quiet spaces.
+**A browser-only event floor-plan safety planner for student councils, school clubs, and local community groups.**
 
-[Open ClearFloor](https://yamatro.github.io/clearfloor/)
+[Try ClearFloor Live](https://yamatro.github.io/clearfloor/)
 
-## Features
+---
 
-- Drag booths and obstacles on the SVG floor plan. Rotate booths, edit names and categories, and undo or redo changes.
-- Check the live Safety Scoreboard, visualize wheelchair reach, and reassign appliances across outlets in the Inspector.
-- Start from one of two sample venues or a blank floor. In Gym Fair, move Book & Zine Swap two cells east and switch the Hot Tea & Cocoa kettle to Outlet C. The score goes from three issues to zero.
-- Share a self-contained URL, exchange JSON files, or print a packet with the audit, booth directory, and circuit loads. The app requires no account and makes no API or analytics requests.
+## The Problem
 
-## How the audit works
+Student councils, school clubs, and volunteer community groups usually plan cultural festivals, science fairs, and weekend markets in slide decks or on paper. Without venue-engineering tools, the same preventable issues recur on event day:
 
-| Check | Method |
-| --- | --- |
-| Wheelchair reachability | Each position represents the top-left corner of a 3 × 3 footprint, equivalent to 1.5 × 1.5 m. A position passes when all nine cells are in bounds and clear. Breadth-first search starts with every passing footprint that intersects an entrance clear zone and moves one cell at a time in four directions. The overlay covers the union of visited footprints. Each booth needs two reachable cells immediately outside its front edge, or one if its front edge is only one cell wide. |
-| Pinch points | Two solid rectangles can form one pinch if their projections overlap along one axis and their gap on the other axis is 0.5 m or 1 m. Both ends must have an open cell. |
-| Fire exits | A fire exit has a clear zone extending 1.5 m into the room across its opening. An occupied zone or a zone with no intersecting reachable footprint raises an error. |
-| Breaker load | The app adds assigned appliance watts and compares the total with voltage × breaker amps. Up to 80% is green, above 80% through 100% is amber, and above 100% is red and raises an error. |
-| Cord crossings | The app samples the straight line from the booth center to the outlet at intervals of at most 0.05 cells. A cord raises one warning if any sample falls in an open, reachable cell. |
-| Acoustic proximity | The app measures the shortest Euclidean distance between the edges of a loud booth and a quiet booth. Distances below 4 m raise a warning. |
+- **Accessibility bottlenecks** — aisles narrow below wheelchair and stroller clearance, or dead-end around pillars.
+- **Fire-exit obstructions** — tables or storage creep into emergency-exit clear zones.
+- **Tripped breakers & trip hazards** — high-wattage food or demo appliances share a single 15 A wall circuit, or extension cords cut across busy walkways.
+- **Sensory conflicts** — loud stages sit right next to quiet or sensory-friendly spaces.
 
-The scoreboard reports the outcome of these six layout checks. It represents each booth and obstacle as a rectangle and assumes a straight cord route.
+## What ClearFloor Does
 
-## Run locally
+ClearFloor turns a room into a discrete **0.5 m × 0.5 m interactive SVG grid** and runs **six live safety and accessibility audits** on every drag, rotation, or electrical reassignment — completely in the browser with no account, no server, and zero external network requests.
+
+When a layout is ready, organizers can copy a self-contained share link, export/import JSON, or print a structured A4 Setup Packet (scaled floor plan, safety audit checklist, booth directory, and outlet load table) for teachers, staff, and custodians.
+
+## Features Mapped to the Six Safety Audits
+
+| Editor Feature | Audit Check | How It Works |
+| --- | --- | --- |
+| **Wheelchair Overlay** & live booth badges | **1. Wheelchair Reachability (`UNREACHABLE_BOOTH`)** | Models a wheelchair as a **3 × 3 cell (1.5 × 1.5 m)** solid-free footprint. Breadth-First Search (BFS) starts from every clear 3 × 3 footprint fully inside an entrance clear zone and steps 1 cell at a time in 4 directions. Each booth passes when at least 2 cells immediately outside its front edge (or 1 cell if its front edge is 1 cell wide) are reached. |
+| **Drag-snap editor** & hatched warning markers | **2. Pinch Points (`PINCH_POINT`)** | Flags pairs of non-touching booths or obstacles whose projections overlap along one axis with an open **1-cell (0.5 m) or 2-cell (1.0 m)** gap and open cells at both ends. Flush neighbors (0 m gap) and dead ends are ignored; contiguous cells per pair produce one warning. |
+| **Hatched exit zones** & click-to-inspect issues | **3. Fire-Exit Clear Zones (`EXIT_BLOCKED`)** | Reserves a **1.5 m deep (3-cell)** clear zone directly inside each fire exit across its doorway width. Raises an error if any solid occupies the zone or if no BFS-reachable 3 × 3 wheelchair footprint fits inside it. |
+| **Electrical Inspector**, voltage/breaker controls & colorblind-safe load bars | **4. Breaker Load (`BREAKER_OVERLOAD`)** | Sums assigned appliance watts per wall outlet against `voltage × breaker amps` (default 100 V × 15 A = 1,500 W; switchable to 120 V or 230 V). Bands: **≤ 80% OK (green)**, **> 80% to 100% High load (amber)**, **> 100% Overloaded (red error)**. |
+| **Per-booth & per-outlet** reassignment dropdowns | **5. Cord Walkway Crossings (`CORD_CROSSING`)** | Traces a straight line from each powered booth's center to its assigned wall outlet midpoint using exact segment-to-cell intersection. Raises one warning if the cord crosses any open, BFS-reachable floor cell. |
+| **Booth category tags** (`Stage/Loud`, `Quiet/Sensory`, `Food`, `Tech/Demo`, `Info`) | **6. Acoustic Separation (`ACOUSTIC_CONFLICT`)** | Measures shortest edge-to-edge Euclidean distance between every `Stage/Loud` booth and every `Quiet/Sensory` booth. Pairs closer than **4.0 m** (8 cells) trigger a warning; 4.0 m and above pass. |
+
+Additional workflow features:
+- **In-app "How the audits work" dialog** explaining the 0.5 m grid model and all six checks in plain English.
+- **Full keyboard editing & undo/redo** (up to 50 steps): arrow keys nudge by 0.5 m, `R` rotates 90°, `Delete`/`Backspace` removes, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Esc` deselects or closes dialogs.
+- **Color-vision-safe indicators**: pattern fills, icons (`✓`, `△`, `!`), and explicit text labels accompany every color cue.
+- **Zero-server sharing & A4 Print Packet**: base64url hash links (`#l=...`), JSON export/import with schema v1 validation, and an on-screen A4 print preview.
+- **Device support note**: drag-and-drop editing is designed for desktop screens; mobile screens support viewing, preset exploration, inspection, sharing, and printing.
+
+## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
+
+ClearFloor includes three built-in presets: **Gym Fair (3 Issues Demo)**, **Community Market Hall** (demonstrates the 4.0 m loud/quiet acoustic rule), and **Blank Venue**.
+
+On load, **Gym Fair** opens with **3 deterministic safety issues**:
+1. **Booth is unreachable** — `Robotics Club` sits behind a 0.5 m choke point.
+2. **Narrow aisle** — 0.5 m gap between `Bleacher Stack` and `Book & Zine Swap`.
+3. **Breaker overloaded** — `Outlet B` draws 2,200 W / 1,500 W (146.7%) from `Hot Tea & Cocoa` (Kettle 1,200 W) and `Takoyaki Griddle` (Griddle 1,000 W).
+
+**Fix in two moves:**
+1. **Widen the aisle (3 → 1 issues):** Toggle **Wheelchair Overlay** to see the green BFS reach stop at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east (or select it and press `→` twice). The aisle widens to 1.5 m, the BFS floods into the Robotics Club alcove, and both accessibility issues clear immediately.
+2. **Balance the circuit (1 → 0 issues):** Select **Hot Tea & Cocoa** (or click the **Breaker overloaded** issue in the Safety Scoreboard) and reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C sits at 1,200 W (80.0%, OK). The scoreboard flips to **100% Safe & Accessible**.
+
+## Architecture
+
+ClearFloor is a static React + TypeScript + Vite single-page app with zero backend and zero third-party UI or runtime network dependencies:
+
+- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest):**
+  - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
+  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`), running in `< 10 ms` on a 40 × 28 gym grid.
+  - `state.ts` — schema validation (`validateLayout`), base64url `#l=...` hash serialization (with 32 KB safety cap), JSON export/import, placement/rotation/room-resize guards, and immutable 50-step undo/redo history reducer.
+  - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
+  - `ux.ts` — keyboard shortcut resolver, non-color status labels, and plain-English fix hints.
+- **`src/FloorPlan.tsx`:** crisp, scalable SVG renderer for the 0.5 m grid, wheelchair reach overlay, hatched exit/warning/error zones, booths, obstacles, and wall outlets (shared between the interactive editor and the A4 print packet).
+- **`src/App.tsx` & `src/styles.css`:** workspace layout, Inspector (booth, obstacle, outlet, door, and room settings), Safety Scoreboard, "How the audits work" accessible dialog, URL-hash restore (`load` + `hashchange`), and `@media print` A4 packet formatting.
+
+Model scope: booths and obstacles are axis-aligned rectangles on the 0.5 m grid, power cords are evaluated along straight lines, and acoustic distance assumes an open hall without wall attenuation.
+
+## Run Locally
+
+Requires Node.js 20+.
 
 ```sh
 npm install
@@ -33,15 +78,17 @@ npm test
 npm run build
 ```
 
-Vite serves the app under `/clearfloor/`. The production output is in `dist/`.
+- `npm run dev` starts the local Vite dev server under `/clearfloor/`.
+- `npm test` runs the Vitest unit test suite (single-worker, covering all audit rules, presets, serialization, edge cases, and UX helpers).
+- `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
-## Build period
+## Build Period
 
-Built by Kazuma Okamura during Cosmo Hacks 2026, Dec 19 2026 – Jan 18 2027, Middle & High School division.
+Built by Kazuma Okamura during Cosmo Hacks 2026 (Dec 19, 2026 – Jan 18, 2027), Middle & High School division.
 
-## AI disclosure
+## AI Disclosure
 
-AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection and pre-build audit/review), and Codex CLI (implementation during the build period). All algorithms were reviewed and are understood by the entrant, who can explain the code and design decisions.
+AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection and pre-build audit/review), and Codex CLI (implementation during the build period). All algorithms (3 × 3 clearance-masked BFS, pinch-point detection, fire-exit zone checks, breaker load aggregation, segment-cell cord crossing, acoustic distance, and URL-hash serialization) were reviewed and are understood by the entrant, who can explain the code and design decisions.
 
 ## License
 

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
-import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteOutlet,
-  encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
-  minRoomSize, moveSolid, resizeRoom, resizeSolid, rotateBoothInLayout, validateLayout } from './state';
+import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
+  deleteOutlet, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
+  isValidBreakerAmps, minRoomSize, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid,
+  rotateBoothInLayout, validateLayout } from './state';
 
 describe('layout state', () => {
   it('TC-10 round-trips a complete layout with UTF-8 text', () => {
@@ -282,5 +283,47 @@ describe('editing constraints and history', () => {
     // Redo restores Preset B
     history = historyReducer(history, { type: 'redo' });
     expect(history.present).toEqual(b);
+  });
+
+  it('handles outlet reassignment, missing-item deletes, and empty-room resize bounds cleanly', () => {
+    const gym = presetA();
+    // Reassign kettle to Outlet C succeeds and updates load.
+    const moved = reassignApplianceOutlet(gym, 'gym-kettle', 'outlet-c');
+    expect(moved).not.toBe(gym);
+    expect(moved.appliances.find(item => item.id === 'gym-kettle')?.outletId).toBe('outlet-c');
+
+    // No-op reassignment or invalid outlet/appliance returns same reference (no extra history step).
+    expect(reassignApplianceOutlet(moved, 'gym-kettle', 'outlet-c')).toBe(moved);
+    expect(reassignApplianceOutlet(moved, 'gym-kettle', 'missing-outlet')).toBe(moved);
+    expect(reassignApplianceOutlet(moved, 'missing-app', 'outlet-c')).toBe(moved);
+
+    // Deleting missing entities returns same reference; deleting an existing obstacle removes only that obstacle.
+    expect(deleteBooth(gym, 'missing')).toBe(gym);
+    expect(deleteObstacle(gym, 'missing')).toBe(gym);
+    expect(deleteOutlet(gym, 'missing')).toBe(gym);
+    const withoutPillar = deleteObstacle(gym, 'pillar');
+    expect(withoutPillar.obstacles.some(item => item.id === 'pillar')).toBe(false);
+    expect(withoutPillar.obstacles).toHaveLength(gym.obstacles.length - 1);
+
+    // Empty layout resized below minimum reports range error instead of occupied-items error.
+    const empty = { ...presetC(), doors: [], outlets: [] };
+    const tooSmall = resizeRoom(empty, 10, 10);
+    expect(tooSmall.ok).toBe(false);
+    if (!tooSmall.ok) expect(tooSmall.error).toContain('Room size must stay between');
+
+    const zeroWidth = resizeRoom(gym, 0, 28);
+    expect(zeroWidth.ok).toBe(false);
+    if (!zeroWidth.ok) expect(zeroWidth.error).toContain('Room size must stay between');
+
+    expect(resizeRoom(empty, 16, 12).ok).toBe(true);
+    expect(resizeRoom(empty, 60, 40).ok).toBe(true);
+    expect(resizeRoom(empty, 61, 40).ok).toBe(false);
+
+    // Breaker amp validation matches schema checks.
+    expect(isValidBreakerAmps(15)).toBe(true);
+    expect(isValidBreakerAmps(0)).toBe(false);
+    expect(isValidBreakerAmps(-5)).toBe(false);
+    expect(isValidBreakerAmps(Number.NaN)).toBe(false);
+    expect(isValidBreakerAmps(Number.POSITIVE_INFINITY)).toBe(false);
   });
 });

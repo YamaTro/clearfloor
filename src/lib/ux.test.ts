@@ -134,5 +134,12 @@ describe('color-vision labels and issue fix guidance', () => {
     ];
     const [unreachable] = auditLayout(wallBooth).issues;
     expect(issueFixHint(unreachable, wallBooth)).toContain('Rotate Wall Desk');
+
+    const noEntrance = { ...presetC(), doors: [] };
+    noEntrance.booths = [
+      { id: 'solo', name: 'Solo Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [missingEntry] = auditLayout(noEntrance).issues;
+    expect(issueFixHint(missingEntry, noEntrance)).toContain('Add an entrance');
   });
 });
