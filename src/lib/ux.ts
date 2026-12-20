@@ -1,5 +1,94 @@
 import { doorClearZone, outletPoint } from './audit';
-import type { AuditIssue, Booth, Layout, LoadBand, Obstacle } from './types';
+import type { AuditIssue, Booth, Door, Layout, LoadBand, Obstacle, Outlet } from './types';
+
+export const zoomLevels = [100, 150, 200, 300] as const;
+export type ZoomLevel = (typeof zoomLevels)[number];
+export const defaultZoomLevel: ZoomLevel = 100;
+
+export function clampZoom(level: number): ZoomLevel {
+  if (!Number.isFinite(level)) return defaultZoomLevel;
+  if (level <= zoomLevels[0]) return zoomLevels[0];
+  const max = zoomLevels[zoomLevels.length - 1];
+  if (level >= max) return max;
+  let nearest: ZoomLevel = zoomLevels[0];
+  let bestDistance = Math.abs(level - nearest);
+  for (const candidate of zoomLevels) {
+    const distance = Math.abs(level - candidate);
+    if (distance < bestDistance) {
+      nearest = candidate;
+      bestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+export function stepZoom(current: number, direction: 'in' | 'out'): ZoomLevel {
+  const base = Number.isFinite(current) ? current : defaultZoomLevel;
+  if (direction === 'in') {
+    for (const candidate of zoomLevels) {
+      if (candidate > base) return candidate;
+    }
+    return zoomLevels[zoomLevels.length - 1];
+  }
+  for (let i = zoomLevels.length - 1; i >= 0; i--) {
+    if (zoomLevels[i] < base) return zoomLevels[i];
+  }
+  return zoomLevels[0];
+}
+
+export function canZoomIn(level: number): boolean {
+  const base = Number.isFinite(level) ? level : defaultZoomLevel;
+  return base < zoomLevels[zoomLevels.length - 1];
+}
+
+export function canZoomOut(level: number): boolean {
+  const base = Number.isFinite(level) ? level : defaultZoomLevel;
+  return base > zoomLevels[0];
+}
+
+export function isPrimarySelectionPointer(event: {
+  isPrimary: boolean;
+  pointerType: string;
+  button: number;
+}): boolean {
+  return event.isPrimary && (event.pointerType !== 'mouse' || event.button === 0);
+}
+
+export function isSelectionActivationKey(key: string): boolean {
+  return key === 'Enter' || key === ' ';
+}
+
+export function doorAriaLabel(
+  door: Pick<Door, 'label' | 'kind'>,
+  severity?: AuditIssue['severity'],
+): string {
+  const kindLabel = door.kind === 'fire_exit' ? 'Fire exit' : 'Entrance';
+  if (severity === 'error') return `${door.label}, ${kindLabel} (Blocked)`;
+  if (severity === 'warning') return `${door.label}, ${kindLabel} (Safety warning)`;
+  return `${door.label}, ${kindLabel}`;
+}
+
+export function outletAriaLabel(
+  outlet: Pick<Outlet, 'label'>,
+  options: {
+    loadBand?: LoadBand;
+    issueSeverity?: AuditIssue['severity'];
+    hasCordWarning?: boolean;
+  } = {},
+): string {
+  const { loadBand, issueSeverity, hasCordWarning } = options;
+  const statuses: string[] = [];
+  if (loadBand === 'red' || issueSeverity === 'error') {
+    statuses.push('Overloaded');
+  } else if (loadBand === 'amber') {
+    statuses.push('High load');
+  }
+  if (hasCordWarning || issueSeverity === 'warning') {
+    statuses.push('Cord warning');
+  }
+  if (statuses.length === 0) return `${outlet.label}, Wall outlet (OK)`;
+  return `${outlet.label}, Wall outlet (${statuses.join(', ')})`;
+}
 
 export type ShortcutCommand =
   | { type: 'nudge'; dx: number; dy: number }

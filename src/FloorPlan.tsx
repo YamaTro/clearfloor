@@ -2,6 +2,7 @@ import { useId } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { cellKey, doorClearZone, outletPoint } from './lib/audit';
 import type { AuditResult, Booth, Layout, Obstacle, Rect } from './lib/types';
+import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel } from './lib/ux';
 
 export type Solid = Booth | Obstacle;
 export const categoryStyles = {
@@ -18,6 +19,7 @@ interface Props {
   showReach: boolean;
   selectedId?: string | null;
   invalidPreview?: Solid | null;
+  zoomPercent?: number;
   svgRef?: RefObject<SVGSVGElement | null>;
   readOnly?: boolean;
   onSelect?: (id: string | null) => void;
@@ -109,17 +111,25 @@ const directions: Record<string, [number, number]> = {
 };
 
 export function FloorPlan(props: Props) {
-  const { layout, audit, showReach, selectedId = null, invalidPreview = null, svgRef, readOnly = false,
+  const { layout, audit, showReach, selectedId = null, invalidPreview = null, zoomPercent = 100, svgRef, readOnly = false,
     onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge } = props;
   const patternId = useId();
   const { widthCells: width, heightCells: height } = layout.room;
+  const viewBoxWidth = width + 7.2;
+  const viewBoxHeight = height + 3.7;
+  const zoomed = !readOnly && zoomPercent > 100;
   const solids = [...layout.booths, ...layout.obstacles];
   const issueSeverityByTarget = new Map<string, 'error' | 'warning'>();
+  const cordWarningOutlets = new Set<string>();
+  const outletLoadById = new Map(audit.outletLoads.map(load => [load.outletId, load]));
   const warningCells = new Set<string>();
   const errorCells = new Set<string>();
   for (const issue of audit.issues) {
     const set = issue.severity === 'error' ? errorCells : warningCells;
     for (const cell of issue.cells) set.add(cellKey(cell.x, cell.y));
+    if (issue.ruleCode === 'CORD_CROSSING') {
+      for (const id of issue.targetIds) cordWarningOutlets.add(id);
+    }
     for (const id of issue.targetIds) {
       if (issue.severity === 'error' || !issueSeverityByTarget.has(id)) {
         issueSeverityByTarget.set(id, issue.severity);
@@ -138,21 +148,42 @@ export function FloorPlan(props: Props) {
       event.preventDefault();
       event.stopPropagation();
       onNudge?.(solid, ...direction);
-    } else if (event.key === 'Enter' || event.key === ' ') {
+    } else if (isSelectionActivationKey(event.key)) {
       event.preventDefault();
+      event.stopPropagation();
       onSelect?.(solid.id);
+    }
+  }
+
+  function handleMarkerPointerDown(event: PointerEvent<SVGGElement>, id: string) {
+    if (readOnly) return;
+    event.stopPropagation();
+    if (!isPrimarySelectionPointer(event)) return;
+    onSelect?.(id);
+  }
+
+  function handleMarkerKey(event: KeyboardEvent<SVGGElement>, id: string) {
+    if (readOnly) return;
+    if (isSelectionActivationKey(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      onSelect?.(id);
     }
   }
 
   const reachD = showReach ? reachPath(layout, audit.reachableCells) : '';
 
   return (
-    <svg ref={svgRef} className={`floor-svg${readOnly ? ' floor-svg-print' : ''}`}
-      viewBox={`-3.6 -1.85 ${width + 7.2} ${height + 3.7}`}
+    <svg ref={svgRef}
+      className={`floor-svg${readOnly ? ' floor-svg-print' : ''}${zoomed ? ' floor-svg-zoomed' : ''}`}
+      style={zoomed ? { width: `${zoomPercent}%`, aspectRatio: `${viewBoxWidth} / ${viewBoxHeight}` } : undefined}
+      viewBox={`-3.6 -1.85 ${viewBoxWidth} ${viewBoxHeight}`}
       preserveAspectRatio="xMidYMid meet"
       role={readOnly ? 'img' : 'group'}
       aria-label={readOnly ? `${layout.title} floor plan` : 'Interactive floor plan'}
-      onPointerDown={readOnly ? undefined : () => onSelect?.(null)}
+      onPointerDown={readOnly ? undefined : event => {
+        if (isPrimarySelectionPointer(event)) onSelect?.(null);
+      }}
       onPointerMove={readOnly ? undefined : onDragMove}
       onPointerUp={readOnly ? undefined : onDragEnd}
       onPointerCancel={readOnly ? undefined : onDragCancel}
@@ -201,11 +232,27 @@ export function FloorPlan(props: Props) {
         const edge = horizontal
           ? `M${door.offsetCells} ${outer}h${door.widthCells}`
           : `M${outer} ${door.offsetCells}v${door.widthCells}`;
+        const doorSeverity = issueSeverityByTarget.get(door.id);
+        const doorLabel = doorAriaLabel(door, doorSeverity);
+        const isSelected = selectedId === door.id;
         return (
-          <g className={`door ${door.kind}${selectedId === door.id ? ' selected-marker' : ''}`} key={door.id}>
-            <title>{door.label}</title>
+          <g
+            className={`door ${door.kind}${readOnly ? '' : ' interactive'}${isSelected ? ' selected-marker' : ''}`}
+            key={door.id}
+            role={readOnly ? undefined : 'button'}
+            tabIndex={readOnly ? undefined : 0}
+            aria-label={readOnly ? undefined : doorLabel}
+            aria-pressed={readOnly ? undefined : isSelected}
+            onPointerDown={readOnly ? undefined : event => handleMarkerPointerDown(event, door.id)}
+            onKeyDown={readOnly ? undefined : event => handleMarkerKey(event, door.id)}
+            onClick={readOnly ? undefined : event => {
+              event.stopPropagation();
+              if (event.detail === 0) onSelect?.(door.id);
+            }}>
+            <title>{readOnly ? door.label : doorLabel}</title>
             <rect className="door-zone" x={zone.x} y={zone.y} width={zone.widthCells} height={zone.heightCells}
               fill={`url(#${patternId}-${door.kind})`} />
+            {!readOnly && <path className="door-edge-hit" d={edge} />}
             <path className="door-edge" d={edge} />
             <text className="wall-label" x={nameX} y={nameY} textAnchor={anchor}>{door.label}</text>
           </g>
@@ -245,6 +292,8 @@ export function FloorPlan(props: Props) {
         const { x, y } = outletPoint(layout.room, outlet);
         const horizontal = outlet.wall === 'N' || outlet.wall === 'S';
         const outletSeverity = issueSeverityByTarget.get(outlet.id);
+        const outletLoad = outletLoadById.get(outlet.id);
+        const hasCordWarning = cordWarningOutlets.has(outlet.id);
         const hasIssue = outletSeverity !== undefined;
         const textX = horizontal ? x : x + (outlet.wall === 'W' ? -.38 : .38);
         const textY = horizontal ? y + (outlet.wall === 'N' ? -.54 : .86) : y + .12;
@@ -254,11 +303,30 @@ export function FloorPlan(props: Props) {
           : outletSeverity === 'warning'
             ? `${outlet.label} (Cord warning)`
             : outlet.label;
+        const outletLabel = outletAriaLabel(outlet, {
+          loadBand: outletLoad?.band,
+          issueSeverity: outletSeverity,
+          hasCordWarning,
+        });
+        const isSelected = selectedId === outlet.id;
         return (
-          <g key={outlet.id} className={`outlet${outletSeverity ? ` outlet-${outletSeverity}` : ''}${selectedId === outlet.id ? ' selected-marker' : ''}`}>
-            <title>{statusTitle}</title>
+          <g
+            key={outlet.id}
+            className={`outlet${outletSeverity ? ` outlet-${outletSeverity}` : ''}${readOnly ? '' : ' interactive'}${isSelected ? ' selected-marker' : ''}`}
+            role={readOnly ? undefined : 'button'}
+            tabIndex={readOnly ? undefined : 0}
+            aria-label={readOnly ? undefined : outletLabel}
+            aria-pressed={readOnly ? undefined : isSelected}
+            onPointerDown={readOnly ? undefined : event => handleMarkerPointerDown(event, outlet.id)}
+            onKeyDown={readOnly ? undefined : event => handleMarkerKey(event, outlet.id)}
+            onClick={readOnly ? undefined : event => {
+              event.stopPropagation();
+              if (event.detail === 0) onSelect?.(outlet.id);
+            }}>
+            <title>{readOnly ? statusTitle : outletLabel}</title>
+            {!readOnly && <circle className="outlet-hit" cx={x} cy={y} r=".75" />}
             {hasIssue && <circle className="outlet-ring" cx={x} cy={y} r=".36" />}
-            <circle cx={x} cy={y} r=".2" />
+            <circle className="outlet-dot" cx={x} cy={y} r=".2" />
             <text className="wall-label" x={textX} y={textY}
               textAnchor={horizontal ? 'middle' : outlet.wall === 'W' ? 'end' : 'start'}>
               {prefix}{outlet.label}

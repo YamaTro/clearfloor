@@ -2,7 +2,7 @@
 
 **A browser-only event floor-plan safety planner for student councils, school clubs, and local community groups.**
 
-[Try ClearFloor Live](https://yamatro.github.io/clearfloor/)
+[Try ClearFloor Live](https://yamatro.github.io/clearfloor/) · [Source Code](https://github.com/YamaTro/clearfloor)
 
 ---
 
@@ -37,7 +37,7 @@ Additional workflow features:
 - **Full keyboard editing & undo/redo** (up to 50 steps): arrow keys nudge by 0.5 m, `R` rotates 90°, `Delete`/`Backspace` removes, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, `Esc` deselects or closes dialogs.
 - **Color-vision-safe indicators**: pattern fills, icons (`✓`, `△`, `!`), and explicit text labels accompany every color cue.
 - **Zero-server sharing & A4 Print Packet**: base64url hash links (`#l=...`), JSON export/import with schema v1 validation, and an on-screen A4 print preview.
-- **Device support note**: drag-and-drop editing is designed for desktop screens; mobile screens support viewing, preset exploration, inspection, sharing, and printing.
+- **Device support note**: desktop screens offer full drag-and-drop and keyboard editing; on mobile and smaller screens, button-controlled zoom levels (100% / 150% / 200% / 300%) with scroll panning improve tap and drag precision alongside viewing, preset exploration, inspection, sharing, and printing.
 
 ## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
 
@@ -56,14 +56,14 @@ On load, **Gym Fair** opens with **3 deterministic safety issues**:
 
 ClearFloor is a static React + TypeScript + Vite single-page app with zero backend and zero third-party UI or runtime network dependencies:
 
-- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest):**
+- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest — 77 passing tests):**
   - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
-  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`), running in `< 10 ms` on a 40 × 28 gym grid.
+  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`), running in `< 10 ms` (median and p95, enforced by a performance test) on a 40 × 28 gym grid.
   - `state.ts` — schema validation (`validateLayout`), base64url `#l=...` hash serialization (with 32 KB safety cap), JSON export/import, placement/rotation/room-resize guards, and immutable 50-step undo/redo history reducer.
   - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
-  - `ux.ts` — keyboard shortcut resolver, non-color status labels, and plain-English fix hints.
-- **`src/FloorPlan.tsx`:** crisp, scalable SVG renderer for the 0.5 m grid, wheelchair reach overlay, hatched exit/warning/error zones, booths, obstacles, and wall outlets (shared between the interactive editor and the A4 print packet).
-- **`src/App.tsx` & `src/styles.css`:** workspace layout, Inspector (booth, obstacle, outlet, door, and room settings), Safety Scoreboard, "How the audits work" accessible dialog, URL-hash restore (`load` + `hashchange`), and `@media print` A4 packet formatting.
+  - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, and plain-English fix hints.
+- **`src/FloorPlan.tsx`:** crisp, scalable SVG renderer for the 0.5 m grid, wheelchair reach overlay, hatched exit/warning/error zones, booths, obstacles, doors, and wall outlets — with map-clickable and keyboard-focusable booths, obstacles, doors, and outlets in the interactive editor (shared in read-only mode with the A4 print packet).
+- **`src/App.tsx` & `src/styles.css`:** workspace layout, button-controlled floor-plan zoom (100%–300%) with scroll panning, Inspector (selected booth, obstacle, door, or wall outlet directly from the map or Scoreboard alerts, plus room settings), Safety Scoreboard, "How the audits work" accessible dialog, URL-hash restore (`load` + `hashchange`), and `@media print` A4 packet formatting.
 
 Model scope: booths and obstacles are axis-aligned rectangles on the 0.5 m grid, power cords are evaluated along straight lines, and acoustic distance assumes an open hall without wall attenuation.
 
@@ -79,16 +79,16 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs the Vitest unit test suite (single-worker, covering all audit rules, presets, serialization, edge cases, and UX helpers).
+- `npm test` runs the Vitest unit test suite (single-worker, 77 tests covering all six audit rules, presets, serialization, edge cases, performance, and UX helpers).
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period
 
-Built by Kazuma Okamura during Cosmo Hacks 2026 (Dec 19, 2026 – Jan 18, 2027), Middle & High School division.
+Solo entry by Kazuma Okamura, built during Cosmo Hacks 2026 (Dec 19, 2026 – Jan 18, 2027), Middle & High School division.
 
 ## AI Disclosure
 
-AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection and pre-build audit/review), and Codex CLI (implementation during the build period). All algorithms (3 × 3 clearance-masked BFS, pinch-point detection, fire-exit zone checks, breaker load aggregation, segment-cell cord crossing, acoustic distance, and URL-hash serialization) were reviewed and are understood by the entrant, who can explain the code and design decisions.
+AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection, pre-build audit/review, and build-period improvement/review passes), and Codex CLI (implementation during the build period). All algorithms (3 × 3 clearance-masked BFS, pinch-point detection, fire-exit zone checks, breaker-load aggregation, segment-to-cell cord crossing, acoustic distance, and URL-hash serialization) were reviewed and are understood by the entrant, who can explain the code and design decisions.
 
 ## License
 

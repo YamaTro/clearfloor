@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import {
-  facingLabel, isEditableElement, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel,
+  canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, doorAriaLabel, facingLabel, isEditableElement,
+  isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint, loadBandLabel, loadBandSymbol,
+  outletAriaLabel, resolveShortcut, severityLabel, stepZoom, zoomLevels,
 } from './ux';
 
 const baseKey = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
@@ -141,5 +143,100 @@ describe('color-vision labels and issue fix guidance', () => {
     ];
     const [missingEntry] = auditLayout(noEntrance).issues;
     expect(issueFixHint(missingEntry, noEntrance)).toContain('Add an entrance');
+  });
+});
+
+describe('floor plan zoom stepping and clamping', () => {
+  it('steps through discrete zoom levels and clamps at min and max bounds', () => {
+    expect(defaultZoomLevel).toBe(zoomLevels[0]);
+    expect(stepZoom(100, 'in')).toBe(150);
+    expect(stepZoom(150, 'in')).toBe(200);
+    expect(stepZoom(200, 'in')).toBe(300);
+    expect(stepZoom(300, 'in')).toBe(300);
+
+    expect(stepZoom(300, 'out')).toBe(200);
+    expect(stepZoom(200, 'out')).toBe(150);
+    expect(stepZoom(150, 'out')).toBe(100);
+    expect(stepZoom(100, 'out')).toBe(100);
+  });
+
+  it('handles off-grid, out-of-range, and non-finite zoom values safely', () => {
+    expect(stepZoom(120, 'in')).toBe(150);
+    expect(stepZoom(120, 'out')).toBe(100);
+    expect(stepZoom(50, 'in')).toBe(100);
+    expect(stepZoom(400, 'out')).toBe(300);
+    expect(stepZoom(Number.NaN, 'in')).toBe(150);
+    expect(stepZoom(Number.NaN, 'out')).toBe(100);
+
+    expect(clampZoom(50)).toBe(100);
+    expect(clampZoom(124)).toBe(100);
+    expect(clampZoom(126)).toBe(150);
+    expect(clampZoom(180)).toBe(200);
+    expect(clampZoom(260)).toBe(300);
+    expect(clampZoom(500)).toBe(300);
+    expect(clampZoom(Number.NaN)).toBe(100);
+    expect(clampZoom(Number.POSITIVE_INFINITY)).toBe(100);
+  });
+
+  it('reports zoom button enabled/disabled boundaries accurately', () => {
+    expect(canZoomOut(100)).toBe(false);
+    expect(canZoomIn(100)).toBe(true);
+    expect(canZoomOut(150)).toBe(true);
+    expect(canZoomIn(150)).toBe(true);
+    expect(canZoomOut(300)).toBe(true);
+    expect(canZoomIn(300)).toBe(false);
+    expect(canZoomOut(Number.NaN)).toBe(false);
+    expect(canZoomIn(Number.NaN)).toBe(true);
+  });
+});
+
+describe('door and outlet map marker selection helpers', () => {
+  it('builds descriptive aria labels for entrances, fire exits, and outlet load/warning states', () => {
+    expect(doorAriaLabel({ label: 'Main Entrance', kind: 'entrance' })).toBe('Main Entrance, Entrance');
+    expect(doorAriaLabel({ label: 'North Fire Exit', kind: 'fire_exit' })).toBe('North Fire Exit, Fire exit');
+    expect(doorAriaLabel({ label: 'North Fire Exit', kind: 'fire_exit' }, 'error')).toBe('North Fire Exit, Fire exit (Blocked)');
+    expect(doorAriaLabel({ label: 'Side Door', kind: 'fire_exit' }, 'warning')).toBe('Side Door, Fire exit (Safety warning)');
+
+    expect(outletAriaLabel({ label: 'Outlet A' }, { loadBand: 'green' })).toBe('Outlet A, Wall outlet (OK)');
+    expect(outletAriaLabel({ label: 'Outlet C' }, { loadBand: 'amber' })).toBe('Outlet C, Wall outlet (High load)');
+    expect(outletAriaLabel({ label: 'Outlet B' }, { loadBand: 'red', issueSeverity: 'error' }))
+      .toBe('Outlet B, Wall outlet (Overloaded)');
+    expect(outletAriaLabel({ label: 'Outlet E' }, { loadBand: 'green', issueSeverity: 'warning', hasCordWarning: true }))
+      .toBe('Outlet E, Wall outlet (Cord warning)');
+    expect(outletAriaLabel({ label: 'Outlet B' }, { loadBand: 'red', issueSeverity: 'error', hasCordWarning: true }))
+      .toBe('Outlet B, Wall outlet (Overloaded, Cord warning)');
+    expect(outletAriaLabel({ label: 'Outlet C' }, { loadBand: 'amber', hasCordWarning: true }))
+      .toBe('Outlet C, Wall outlet (High load, Cord warning)');
+  });
+
+  it('reflects live audit status on Preset A doors and outlets', () => {
+    const layout = presetA();
+    const audit = auditLayout(layout);
+    const outletB = layout.outlets.find(o => o.id === 'outlet-b')!;
+    const outletBLoad = audit.outletLoads.find(l => l.outletId === 'outlet-b')!;
+    expect(outletAriaLabel(outletB, { loadBand: outletBLoad.band, issueSeverity: 'error' }))
+      .toContain('Overloaded');
+
+    const blockedLayout = presetC();
+    blockedLayout.obstacles.push({ id: 'crate', label: 'Crate', x: 13, y: 1, widthCells: 1, heightCells: 1 });
+    const blockedAudit = auditLayout(blockedLayout);
+    const northExit = blockedLayout.doors.find(d => d.id === 'north-exit')!;
+    const exitIssue = blockedAudit.issues.find(i => i.targetIds.includes(northExit.id));
+    expect(doorAriaLabel(northExit, exitIssue?.severity)).toBe('North Fire Exit, Fire exit (Blocked)');
+  });
+
+  it('accepts primary left-click/touch pointers and Enter/Space keys for marker selection', () => {
+    expect(isPrimarySelectionPointer({ isPrimary: true, pointerType: 'mouse', button: 0 })).toBe(true);
+    expect(isPrimarySelectionPointer({ isPrimary: true, pointerType: 'touch', button: 0 })).toBe(true);
+    expect(isPrimarySelectionPointer({ isPrimary: true, pointerType: 'pen', button: 0 })).toBe(true);
+    expect(isPrimarySelectionPointer({ isPrimary: true, pointerType: 'mouse', button: 2 })).toBe(false);
+    expect(isPrimarySelectionPointer({ isPrimary: true, pointerType: 'mouse', button: 1 })).toBe(false);
+    expect(isPrimarySelectionPointer({ isPrimary: false, pointerType: 'touch', button: 0 })).toBe(false);
+
+    expect(isSelectionActivationKey('Enter')).toBe(true);
+    expect(isSelectionActivationKey(' ')).toBe(true);
+    expect(isSelectionActivationKey('Escape')).toBe(false);
+    expect(isSelectionActivationKey('ArrowRight')).toBe(false);
+    expect(isSelectionActivationKey('Tab')).toBe(false);
   });
 });

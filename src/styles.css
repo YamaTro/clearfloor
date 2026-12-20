@@ -173,14 +173,37 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 }
 .primary-button { background: var(--teal); border-color: var(--teal); color: white; }
 .primary-button:hover:not(:disabled) { background: #06574e; border-color: #06574e; }
+.zoom-controls { display: inline-flex; align-items: center; }
+.zoom-controls button {
+  border-radius: 0;
+  min-inline-size: 36px;
+  padding-inline: .55rem;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-controls button:first-child { border-radius: 6px 0 0 6px; }
+.zoom-controls button:last-child { border-radius: 0 6px 6px 0; }
+.zoom-controls button + button { margin-left: -1px; }
+.zoom-controls button:hover:not(:disabled),
+.zoom-controls button:focus-visible { position: relative; z-index: 1; }
+.zoom-controls .zoom-readout { min-inline-size: 56px; font-size: .8rem; }
 .plan-surface {
-  display: grid;
-  place-items: center;
   padding: .4rem .25rem;
   background: #dfeae8;
   border-block: 1px solid var(--line);
 }
-.floor-svg { display: block; width: 100%; max-height: 670px; touch-action: none; user-select: none; }
+.plan-surface:not(.is-zoomed) {
+  display: grid;
+  place-items: center;
+}
+.plan-surface.is-zoomed {
+  display: block;
+  overflow: auto;
+  max-height: 670px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.floor-svg { display: block; width: 100%; max-height: 670px; touch-action: pan-x pan-y; user-select: none; }
+.floor-svg-zoomed { max-height: none; height: auto; }
 .room-fill { fill: #fbfdfc; }
 .grid-minor, .grid-major, .room-border { fill: none; }
 .grid-minor { stroke: #d5e3e0; stroke-width: .043; }
@@ -189,7 +212,8 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .reachable-fill { fill: #65cb9f; fill-opacity: .28; }
 .reachable-dot { fill: #197455; fill-opacity: .55; }
 
-.solid { cursor: grab; outline: none; touch-action: none; }
+.solid, .solid-shape { touch-action: none; }
+.solid { cursor: grab; outline: none; }
 .solid:active { cursor: grabbing; }
 .food { --solid-fill: #fbd9a1; --solid-edge: #8d510b; }
 .tech { --solid-fill: #bedaf4; --solid-edge: #285f92; }
@@ -216,19 +240,41 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .solid-issue-badge.warning circle { fill: var(--warning); }
 
 .door, .outlet { pointer-events: none; }
+.door.interactive, .outlet.interactive { pointer-events: auto; cursor: pointer; outline: none; }
 .entrance { --mark: #17614e; --mark-fill: #e3f4ed; }
 .fire_exit { --mark: #ab3853; --mark-fill: #ffebef; }
 .door-hatch { stroke: var(--mark); stroke-width: .095; opacity: .49; }
 .door-zone { stroke: var(--mark); stroke-width: .075; stroke-dasharray: .22 .12; }
 .door-edge { stroke: var(--mark); stroke-width: .21; }
+.door-edge-hit { fill: none; stroke: transparent; stroke-width: 1.1; pointer-events: stroke; }
+.door.interactive .door-zone { pointer-events: all; }
+.door.interactive:hover .door-edge { stroke-width: .27; }
+.door.interactive:hover .door-zone { stroke-width: .12; }
+.door.interactive:focus-visible .door-zone {
+  stroke: #004e47;
+  stroke-width: .17;
+  stroke-dasharray: .24 .12;
+}
+.door.interactive:focus-visible .door-edge { stroke: #004e47; stroke-width: .29; }
 .wall-label { fill: var(--mark); font-size: .42px; font-weight: 720; }
 .outlet { --mark: #315d83; }
-.outlet circle { fill: var(--mark); stroke: #fff; stroke-width: .08; }
+.outlet-hit { fill: transparent; stroke: none; pointer-events: all; }
+.outlet-dot { fill: var(--mark); stroke: #fff; stroke-width: .08; }
 .outlet-error { --mark: var(--danger); }
 .outlet-warning { --mark: var(--warning); }
-.outlet-ring { fill: none !important; stroke: var(--mark) !important; stroke-width: .09 !important; stroke-dasharray: .15 .09; }
-.selected-marker .door-edge, .selected-marker circle { stroke-width: .29; }
-.selected-marker circle { stroke: #fbb646; }
+.outlet-ring { fill: none; stroke: var(--mark); stroke-width: .09; stroke-dasharray: .15 .09; }
+.outlet.interactive:hover .outlet-dot { stroke-width: .14; }
+.outlet.interactive:hover .outlet-hit { stroke: var(--mark); stroke-opacity: .35; stroke-width: .08; }
+.outlet.interactive:focus-visible .outlet-hit {
+  stroke: #004e47;
+  stroke-opacity: 1;
+  stroke-width: .12;
+  stroke-dasharray: .2 .1;
+}
+.outlet.interactive:focus-visible .outlet-dot { stroke: #004e47; stroke-width: .16; }
+.selected-marker .door-zone { stroke-width: .14; }
+.selected-marker .door-edge, .selected-marker .outlet-dot { stroke-width: .29; }
+.selected-marker .outlet-dot { stroke: #fbb646; }
 
 .issue-map { pointer-events: none; }
 .warning-bg { fill: #ffd27a; fill-opacity: .28; }
@@ -562,6 +608,8 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   .preset-control, .preset-control select { min-width: 0; }
   .audit-badge { align-self: end; }
   .floor-svg { max-height: 68vh; }
+  .floor-svg-zoomed { max-height: none; }
+  .plan-surface.is-zoomed { max-height: 68vh; }
   button { min-block-size: 40px; }
   .print-header { flex-direction: column; }
   .print-packet { padding: 1rem; width: calc(100% - 1rem); }

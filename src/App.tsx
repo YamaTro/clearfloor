@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
 import { FloorPlan, categoryStyles, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
@@ -10,8 +10,9 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
-import { facingLabel, isEditableElement, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut,
-  severityLabel } from './lib/ux';
+import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement, isPrimarySelectionPointer,
+  issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom } from './lib/ux';
+import type { ZoomLevel } from './lib/ux';
 
 const introStorageKey = 'clearfloor.introDismissed';
 
@@ -425,12 +426,15 @@ export default function App() {
   const [history, dispatch] = useReducer(historyReducer, initial.layout, createHistory);
   const [banner, setBanner] = useState<Banner | null>(initial.banner);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<ZoomLevel>(defaultZoomLevel);
   const [showReach, setShowReach] = useState(false);
   const [showIntro, setShowIntro] = useState(initialShowIntro);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [auditGuideOpen, setAuditGuideOpen] = useState(false);
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
   const planRef = useRef<SVGSVGElement>(null);
+  const planSurfaceRef = useRef<HTMLDivElement>(null);
+  const pendingScrollCenterRef = useRef<{ rx: number; ry: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const printButtonRef = useRef<HTMLButtonElement>(null);
   const auditGuideOpenerRef = useRef<HTMLButtonElement | null>(null);
@@ -457,6 +461,44 @@ export default function App() {
     dispatch({ type: 'edit', update });
   }
 
+  function changeZoom(next: ZoomLevel) {
+    if (next === zoom) return;
+    const surface = planSurfaceRef.current;
+    if (surface && surface.scrollWidth > 0 && surface.scrollHeight > 0) {
+      pendingScrollCenterRef.current = {
+        rx: (surface.scrollLeft + surface.clientWidth / 2) / surface.scrollWidth,
+        ry: (surface.scrollTop + surface.clientHeight / 2) / surface.scrollHeight,
+      };
+    }
+    setZoom(next);
+  }
+
+  function resetZoom() {
+    pendingScrollCenterRef.current = null;
+    setZoom(defaultZoomLevel);
+    const surface = planSurfaceRef.current;
+    if (surface) {
+      surface.scrollLeft = 0;
+      surface.scrollTop = 0;
+    }
+  }
+
+  useLayoutEffect(() => {
+    const surface = planSurfaceRef.current;
+    if (!surface) return;
+    if (zoom === defaultZoomLevel) {
+      surface.scrollLeft = 0;
+      surface.scrollTop = 0;
+      pendingScrollCenterRef.current = null;
+      return;
+    }
+    const pending = pendingScrollCenterRef.current;
+    pendingScrollCenterRef.current = null;
+    if (!pending) return;
+    surface.scrollLeft = Math.max(0, pending.rx * surface.scrollWidth - surface.clientWidth / 2);
+    surface.scrollTop = Math.max(0, pending.ry * surface.scrollHeight - surface.clientHeight / 2);
+  }, [zoom]);
+
   function screenPoint(event: { clientX: number; clientY: number }): Cell | null {
     const matrix = planRef.current?.getScreenCTM();
     if (!matrix) return null;
@@ -474,7 +516,7 @@ export default function App() {
 
   function startDrag(event: PointerEvent<SVGGElement>, solid: Solid) {
     event.stopPropagation();
-    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || !planRef.current || drag.current) return;
+    if (!isPrimarySelectionPointer(event) || !planRef.current || drag.current) return;
     const start = screenPoint(event);
     if (!start) return;
     setSelectedId(solid.id);
@@ -536,6 +578,7 @@ export default function App() {
     const preset = presets.find(item => item.id === event.target.value);
     if (!preset) return;
     clearDrag();
+    resetZoom();
     setSelectedId(null);
     setBanner(null);
     const next = preset.create();
@@ -637,6 +680,7 @@ export default function App() {
         return;
       }
       clearDrag();
+      resetZoom();
       setPrintPreviewOpen(false);
       setAuditGuideOpen(false);
       setSelectedId(null);
@@ -699,6 +743,7 @@ export default function App() {
     setAuditGuideOpen(false);
     const shared = decodeLayoutFromHash(hash);
     if (shared) {
+      resetZoom();
       setSelectedId(null);
       edit(() => shared);
       setBanner({ message: `Loaded shared layout: ${shared.title}.` });
@@ -872,9 +917,39 @@ export default function App() {
             <div className="plan-heading">
               <div>
                 <h2 id="plan-heading">{layout.title}</h2>
-                <p>{layout.room.widthCells * .5} × {layout.room.heightCells * .5} m <span aria-hidden="true">/</span> 0.5 m grid</p>
+                <p>
+                  {layout.room.widthCells * .5} × {layout.room.heightCells * .5} m
+                  <span aria-hidden="true">/</span>0.5 m grid
+                  {zoom > defaultZoomLevel && (
+                    <>
+                      <span aria-hidden="true">/</span>
+                      <span>Zoomed {zoom}% (scroll plan to pan)</span>
+                    </>
+                  )}
+                </p>
               </div>
               <div className="plan-actions">
+                <div className="zoom-controls" role="group" aria-label="Floor plan zoom">
+                  <button
+                    type="button"
+                    onClick={() => changeZoom(stepZoom(zoom, 'out'))}
+                    disabled={!canZoomOut(zoom)}
+                    aria-label="Zoom out"
+                    title="Zoom out">−</button>
+                  <button
+                    type="button"
+                    className="zoom-readout"
+                    onClick={resetZoom}
+                    disabled={zoom === defaultZoomLevel}
+                    aria-label={`Zoom ${zoom}%, reset to 100%`}
+                    title="Reset zoom to 100%">{zoom}%</button>
+                  <button
+                    type="button"
+                    onClick={() => changeZoom(stepZoom(zoom, 'in'))}
+                    disabled={!canZoomIn(zoom)}
+                    aria-label="Zoom in"
+                    title="Zoom in">+</button>
+                </div>
                 <button className="primary-button" type="button" onClick={() => addSolid('booth')}>Add Booth</button>
                 <button type="button" onClick={() => addSolid('obstacle')}>Add Obstacle</button>
               </div>
@@ -884,13 +959,14 @@ export default function App() {
                 No booths in this venue yet. Click <strong>Add Booth</strong> above to place your first booth, or choose a preset from the top menu.
               </p>
             )}
-            <div className="plan-surface">
+            <div ref={planSurfaceRef} className={`plan-surface${zoom > defaultZoomLevel ? ' is-zoomed' : ''}`}>
               <FloorPlan layout={layout} audit={audit} showReach={showReach} svgRef={planRef}
+                zoomPercent={zoom}
                 selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={setSelectedId}
                 onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge} />
             </div>
             <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} />
-            <p className="shortcuts-hint" aria-label="Keyboard shortcuts">
+            <p className="shortcuts-hint" aria-label="Editor tips and keyboard shortcuts">
               <span className="shortcuts-label">Shortcuts:</span>
               <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Move 0.5 m</span>
               <span><kbd>R</kbd> Rotate</span>
@@ -898,6 +974,7 @@ export default function App() {
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Z</kbd> Undo</span>
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Y</kbd> Redo</span>
               <span><kbd>Esc</kbd> Deselect</span>
+              <span>Zoom buttons + scroll to pan</span>
             </p>
           </section>
 
@@ -1009,7 +1086,9 @@ export default function App() {
                     <span aria-hidden="true"> / </span>Width {(selectedDoor.widthCells * .5).toFixed(1)} m
                   </p>
                   <p className="muted">
-                    Keep the 1.5 m deep clear zone directly inside this doorway free of booths and obstacles, and connected to the main entrance by a 1.5 m wheelchair path.
+                    {selectedDoor.kind === 'fire_exit'
+                      ? 'Keep the 1.5 m deep clear zone directly inside this fire exit free of booths and obstacles, and connected to an entrance by a 1.5 m wheelchair path.'
+                      : 'Wheelchair reachability starts from every clear 1.5 × 1.5 m footprint inside this entrance clear zone. Keep the doorway clear so visitors can enter.'}
                   </p>
                   <div className="inspector-actions">
                     <button type="button" onClick={() => setSelectedId(null)}>Back to room settings</button>
@@ -1018,7 +1097,7 @@ export default function App() {
               ) : (
                 <>
                   <p className="muted inspector-empty">
-                    No item selected. Click or drag any booth or obstacle on the floor plan to inspect it, or adjust room settings below.
+                    No item selected. Click or drag any booth or obstacle—or click a door or outlet—on the floor plan to inspect it, or adjust room settings below.
                   </p>
                   <p className="room-info">{layout.booths.length} booths <span aria-hidden="true">/</span> {layout.doors.length} doors <span aria-hidden="true">/</span> {layout.outlets.length} outlets</p>
                   <div className="room-fields">
