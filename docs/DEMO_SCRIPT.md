@@ -45,15 +45,15 @@
   1. Scroll or gesture to **Electrical Circuits (100 V)** in the Safety Scoreboard showing **Outlet B** in red (`! Overloaded — 2200 W / 1500 W (146.7%)`).
   2. Click the **Breaker overloaded** issue in the Scoreboard (which selects **Outlet B** in the Inspector showing both connected appliances) — or click **Hot Tea & Cocoa** directly on the floor plan.
   3. Change **Kettle (1,200 W)** from **Outlet B** to **Outlet C** using the dropdown.
-  4. Pause as **Outlet B** drops to `1000 W / 1500 W (66.7%) ✓ OK`, **Outlet C** rises to `1200 W / 1500 W (80.0%) ✓ OK`, and the top header badge flips to green **`✓ 100% Safe & Accessible`**.
+  4. Pause as **Outlet B** drops to `1000 W / 1500 W (66.7%) ✓ OK`, **Outlet C** rises to `1200 W / 1500 W (80.0%) ✓ OK`, and the top header badge flips to green **`✓ 0 modeled issues`**.
 - **Narration:**
-  > "Next, electrical safety. Both Hot Tea & Cocoa and Takoyaki Griddle are plugged into Outlet B, pulling 2,200 watts — 147% of a 15-amp breaker. Clicking the alert lets me reassign the 1,200-watt kettle to nearby Outlet C. Outlet B drops to 67 percent, Outlet C sits right at the 80 percent safe limit, and our floor plan flips to **100% Safe & Accessible** — from three issues to zero in two moves."
+  > "Next, electrical safety. Hot Tea & Cocoa and Takoyaki Griddle are assigned to Outlet B, totaling 2,200 watts, or 147% of its modeled capacity. Clicking the alert lets me reassign the 1,200-watt kettle to nearby Outlet C. Outlet B drops to 67 percent, Outlet C reaches 80 percent at the top of the green band, and the badge shows **0 modeled issues**."
 
 ### 1:35 – 1:58 | Zero-Server Share Link & A4 Printable Setup Packet
 
 - **On-screen action:**
   1. Click **Copy Share Link** in the toolbar (confirmation banner: `Share link copied.`).
-  2. Switch to the fresh browser tab, paste the URL (`https://yamatro.github.io/clearfloor/#l=...`), and press Enter. Show the exact fixed **100% Safe & Accessible** layout restore immediately.
+  2. Switch to the fresh browser tab, paste the share link, and press Enter. Show the restored layout with **0 modeled issues**.
   3. Click **Print Packet** to open the **A4 Setup Packet Preview** and scroll smoothly down through the scaled floor plan, Safety Audit summary, Booth Directory, and Outlet Load Table. Click **Close Preview**.
 - **Narration:**
   > "Because ClearFloor runs 100 percent in the browser with no login or backend, clicking **Copy Share Link** packs the entire layout into the URL hash. Paste it into a brand-new tab, and any club officer sees the exact same fixed layout. One click on **Print Packet** builds an A4 handout with the scaled map, safety checklist, booth directory, and outlet load table ready for teachers and custodians."
@@ -64,10 +64,10 @@
   1. Click **How the audits work** in the toolbar (or Safety Scoreboard) to open the accessible modal dialog. Briefly scroll past the cards showing the 0.5 m grid model, 3×3 BFS, pinch points, fire-exit zones, breaker load bands, cord walkway crossings, and 4.0 m loud/quiet separation. Close the dialog.
   2. *(Optional 2-second flash)* Switch the Venue preset dropdown to **Community Market Hall** to show the 4.0 m loud/quiet acoustic check in action.
 - **Narration:**
-  > "Under the hood, ClearFloor is built with React, TypeScript, Vite, and a pure unit-tested audit engine in `src/lib` — running a full gym audit in under 10 milliseconds, with every rule explained right inside the app. I built ClearFloor during the Cosmo Hacks 2026 build window with disclosed AI assistance for planning, code review, and implementation, and reviewed all algorithms myself."
+  > "Under the hood, ClearFloor uses React, TypeScript, Vite, and a unit-tested audit engine. The benchmark times 100 audit runs after warm-up on the Gym Fair preset, and the app explains every modeled rule. I built ClearFloor during the Cosmo Hacks 2026 build window with disclosed AI assistance for planning, code review, and implementation, and reviewed all algorithms myself."
 
 ### 2:18 – 2:30 | Closing Impact Line
 
-- **On-screen action:** Return to the green **`✓ 100% Safe & Accessible`** Gym Fair layout with **Wheelchair Overlay** active. Display closing card with app URL (`yamatro.github.io/clearfloor`) and project name (`ClearFloor`).
+- **On-screen action:** Return to the Gym Fair layout with **`✓ 0 modeled issues`** and **Wheelchair Overlay** active. Display the closing card with the app URL and project name.
 - **Narration:**
   > "ClearFloor helps schools and local communities turn any gym or hall into a venue that is welcoming for wheelchair and stroller users, clear at every fire exit, and safe on every circuit — before a single table is carried in. Thank you for watching!"

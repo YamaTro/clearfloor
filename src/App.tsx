@@ -113,7 +113,7 @@ function IssueList({ layout, issues, onSelect }: {
   if (!issues.length) {
     return (
       <p className="clear-result">
-        All checks passed! Every booth is wheelchair-accessible, fire exits are clear, and electrical circuits are within capacity.
+        No issues found in modeled checks.
       </p>
     );
   }
@@ -146,9 +146,10 @@ function IssueList({ layout, issues, onSelect }: {
   );
 }
 
-function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
+function Scoreboard({ layout, audit, summary, onIssue, onOpenAuditGuide }: {
   layout: Layout;
   audit: AuditResult;
+  summary: string;
   onIssue: (issue: AuditIssue) => void;
   onOpenAuditGuide: (opener: HTMLButtonElement) => void;
 }) {
@@ -157,9 +158,7 @@ function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
       <div className="scoreboard-header">
         <h2 id="scoreboard-heading">Safety Scoreboard</h2>
         <div className="scoreboard-header-actions">
-          <span className="issue-count-pill">
-            {audit.issues.length === 0 ? '0 issues' : `${audit.issues.length} ${audit.issues.length === 1 ? 'issue' : 'issues'}`}
-          </span>
+          <span className="issue-count-pill">{summary}</span>
           <button type="button" className="text-link-button"
             onClick={event => onOpenAuditGuide(event.currentTarget)}>
             How audits work
@@ -174,6 +173,7 @@ function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
           const outlet = layout.outlets[index];
           const status = loadBandLabel(load.band);
           const symbol = loadBandSymbol(load.band);
+          const fillPercent = Math.min(100, load.percent);
           return (
             <li key={load.outletId}>
               <div className="circuit-label">
@@ -188,9 +188,9 @@ function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
               <div className="load-track" role="meter"
                 aria-label={`${outlet.label} load`}
                 aria-valuemin={0} aria-valuemax={100}
-                aria-valuenow={Math.round(load.percent)}
+                aria-valuenow={Math.round(fillPercent)}
                 aria-valuetext={`${formatLoad(load)} — ${status}`}>
-                <div className={`load-fill ${load.band}`} style={{ width: `${Math.min(100, load.percent)}%` }} />
+                <div className={`load-fill ${load.band}`} style={{ width: `${fillPercent}%` }} />
               </div>
             </li>
           );
@@ -200,7 +200,7 @@ function Scoreboard({ layout, audit, onIssue, onOpenAuditGuide }: {
   );
 }
 
-function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -221,13 +221,13 @@ function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void
           <button ref={closeButtonRef} type="button" onClick={onClose}>Close</button>
         </div>
         <p className="modal-intro">
-          Every time you drag a booth or reassign an outlet, ClearFloor runs six deterministic checks locally in your browser with zero server calls.
+          ClearFloor runs six modeled checks locally in your browser as the layout changes.
         </p>
         <div className="audit-guide-grid">
           <article className="audit-guide-item">
             <h3>0.5 m Grid Model</h3>
             <p>
-              The floor is divided into discrete <strong>0.5 m × 0.5 m</strong> cells. Booths, obstacles, doors, and outlets snap to whole-cell coordinates, eliminating floating-point drift and keeping a full audit pass under 10 ms on a 40 × 28 cell (20 × 14 m) gym.
+              The floor uses <strong>0.5 m × 0.5 m</strong> cells, and booths, obstacles, doors, and outlets use whole-cell coordinates.
             </p>
           </article>
           <article className="audit-guide-item">
@@ -251,12 +251,12 @@ function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void
           <article className="audit-guide-item">
             <h3>Breaker Load Bands</h3>
             <p>
-              For each wall outlet, ClearFloor totals its assigned appliance watts against <strong>voltage × breaker amps</strong> (default 100 V × 15 A = 1,500 W; switchable to 120 V or 230 V):
+              For each wall outlet, ClearFloor compares its assigned appliance watts with the modeled capacity of <strong>voltage × breaker amps</strong> (default 100 V × 15 A = 1,500 W). Confirm actual capacity and shared circuits with venue staff.
             </p>
             <ul className="band-list">
-              <li><span className="load-badge green">✓ OK</span> <strong>&le; 80%</strong> — safe continuous-load headroom</li>
-              <li><span className="load-badge amber">△ High load</span> <strong>&gt; 80% to 100%</strong> — caution, within breaker rating</li>
-              <li><span className="load-badge red">! Overloaded</span> <strong>&gt; 100%</strong> — breaker overload error</li>
+              <li><span className="load-badge green">✓ OK</span> <strong>&le; 80%</strong> of modeled capacity</li>
+              <li><span className="load-badge amber">△ High load</span> <strong>&gt; 80% to 100%</strong> of modeled capacity</li>
+              <li><span className="load-badge red">! Overloaded</span> <strong>&gt; 100%</strong> of modeled capacity</li>
             </ul>
           </article>
           <article className="audit-guide-item">
@@ -272,6 +272,9 @@ function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () => void
             </p>
           </article>
         </div>
+        <p className="modal-footnote muted">
+          The engine benchmark times 100 audit runs after warm-up on the 40 × 28-cell Gym Fair preset. It checks for median and 95th-percentile audit times below 10 ms. Browser drag and rendering times are outside the benchmark’s scope.
+        </p>
         <p className="modal-footnote muted">
           Model assumptions: booths and obstacles are axis-aligned rectangles, cords follow straight paths, and acoustic distance assumes an open hall without wall attenuation.
         </p>
@@ -340,7 +343,7 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
         </div>
 
         <section className="print-section">
-          <h2>Safety Audit ({audit.issues.length === 0 ? 'All Clear' : summary})</h2>
+          <h2>Safety Audit ({summary})</h2>
           <IssueList layout={layout} issues={audit.issues} />
         </section>
 
@@ -453,9 +456,7 @@ export default function App() {
   const isModalOpen = printPreviewOpen || auditGuideOpen;
   const hasErrors = audit.issues.some(issue => issue.severity === 'error');
   const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
-  const summary = audit.issues.length
-    ? `${audit.issues.length} Safety ${audit.issues.length === 1 ? 'Issue' : 'Issues'} Found`
-    : '100% Safe & Accessible';
+  const summary = `${audit.issues.length} modeled ${audit.issues.length === 1 ? 'issue' : 'issues'}`;
 
   function edit(update: (current: Layout) => Layout) {
     dispatch({ type: 'edit', update });
@@ -894,7 +895,7 @@ export default function App() {
                 <span className="step-num" aria-hidden="true">3</span>
                 <div>
                   <strong>Watch the live audit</strong>
-                  <p>Follow the fix hints in the Safety Scoreboard until you reach 100% Safe &amp; Accessible, then share or print.</p>
+                  <p>Review modeled issues and fix hints in the Safety Scoreboard, then share or print your layout.</p>
                 </div>
               </li>
             </ol>
@@ -1163,7 +1164,7 @@ export default function App() {
                 </>
               )}
             </section>
-            <Scoreboard layout={layout} audit={audit} onIssue={selectIssue} onOpenAuditGuide={openAuditGuide} />
+            <Scoreboard layout={layout} audit={audit} summary={summary} onIssue={selectIssue} onOpenAuditGuide={openAuditGuide} />
           </aside>
         </main>
       </div>

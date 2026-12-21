@@ -295,7 +295,7 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
 
     case 'BREAKER_OVERLOAD': {
       const outlet = layout.outlets.find(item => item.id === issue.targetIds[0]);
-      if (!outlet) return 'Move a high-wattage appliance to another outlet with spare capacity.';
+      if (!outlet) return 'Ask venue staff to confirm spare circuit capacity before moving a high-wattage appliance.';
       const onOutlet = layout.appliances
         .filter(item => item.outletId === outlet.id)
         .sort((a, b) => b.watts - a.watts);
@@ -321,12 +321,12 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
             })[0]
         : undefined;
       if (top && topBooth && spare) {
-        return `Select ${topBooth.name} and reassign ${top.applianceName} (${top.watts} W) from ${outlet.label} to ${spare.label}.`;
+        return `Confirm spare circuit capacity with venue staff, then select ${topBooth.name} and reassign ${top.applianceName} (${top.watts} W) from ${outlet.label} to ${spare.label}.`;
       }
       if (top && topBooth) {
-        return `Select ${topBooth.name} and move ${top.applianceName} (${top.watts} W) to another circuit, or raise the breaker limit.`;
+        return `Ask venue staff which circuit can handle ${topBooth.name}'s ${top.applianceName} (${top.watts} W). Correct the modeled breaker rating only to match venue-verified capacity.`;
       }
-      return `Move an appliance off ${outlet.label} to stay within the breaker limit.`;
+      return `Reduce the load on ${outlet.label}. Confirm spare circuit capacity with venue staff before reassigning appliances.`;
     }
 
     case 'CORD_CROSSING': {

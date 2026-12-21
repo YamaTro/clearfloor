@@ -50,15 +50,15 @@ On load, **Gym Fair** opens with **3 deterministic safety issues**:
 
 **Fix in two moves:**
 1. **Widen the aisle (3 → 1 issues):** Toggle **Wheelchair Overlay** to see the green BFS reach stop at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east (or select it and press `→` twice). The aisle widens to 1.5 m, the BFS floods into the Robotics Club alcove, and both accessibility issues clear immediately.
-2. **Balance the circuit (1 → 0 issues):** Select **Hot Tea & Cocoa** (or click **Outlet B** directly on the map or the **Breaker overloaded** issue in the Safety Scoreboard) and reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C sits at 1,200 W (80.0%, OK). The scoreboard flips to **100% Safe & Accessible**.
+2. **Balance the circuit (1 → 0 issues):** Select **Hot Tea & Cocoa** (or click **Outlet B** directly on the map or the **Breaker overloaded** issue in the Safety Scoreboard) and reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C sits at 1,200 W (80.0%, the top of the green band). The header and scoreboard report **0 modeled issues**.
 
 ## Architecture
 
 ClearFloor is a static React + TypeScript + Vite single-page app with zero backend and zero third-party UI or runtime network dependencies:
 
-- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest — 77 passing tests across 3 suites):**
+- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest):**
   - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
-  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`), running in `< 10 ms` (median and p95, enforced by a performance test) on a 40 × 28 gym grid.
+  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`). The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
   - `state.ts` — schema validation (`validateLayout`), base64url `#l=...` hash serialization (with 32 KB safety cap), JSON export/import, placement/rotation/room-resize guards, and immutable 50-step undo/redo history reducer.
   - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
   - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, and plain-English fix hints.
@@ -79,7 +79,7 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs the Vitest unit test suite (single-worker, 77 tests covering all six audit rules, presets, serialization, edge cases, performance, and UX helpers).
+- `npm test` runs the Vitest suite in a single worker. It covers all six audit rules, presets, serialization, edge cases, the engine benchmark, UX helpers, and rendered audit results.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period

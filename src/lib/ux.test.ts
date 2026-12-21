@@ -106,6 +106,17 @@ describe('color-vision labels and issue fix guidance', () => {
     expect(hints.PINCH_POINT).toContain('1.5 m');
     expect(hints.BREAKER_OVERLOAD).toContain('Hot Tea & Cocoa');
     expect(hints.BREAKER_OVERLOAD).toContain('Outlet C');
+    expect(hints.BREAKER_OVERLOAD).toContain('Confirm spare circuit capacity with venue staff');
+  });
+
+  it('requires venue verification for the breaker rating when no modeled outlet can take the appliance', () => {
+    const layout = presetA();
+    layout.room.defaultBreakerAmps = 10;
+    const [overload] = auditLayout(layout).issues.filter(issue => issue.ruleCode === 'BREAKER_OVERLOAD');
+
+    const hint = issueFixHint(overload, layout);
+    expect(hint).toContain("Ask venue staff which circuit can handle Hot Tea & Cocoa's Kettle (1200 W).");
+    expect(hint).toContain('Correct the modeled breaker rating only to match venue-verified capacity.');
   });
 
   it('generates specific fix hints for acoustic, cord crossing, blocked exit, and wall-facing booths', () => {
