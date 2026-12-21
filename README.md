@@ -29,7 +29,7 @@ When a layout is ready, organizers can copy a self-contained share link, export/
 | **Drag-snap editor** & hatched warning markers | **2. Pinch Points (`PINCH_POINT`)** | Flags pairs of non-touching booths or obstacles whose projections overlap along one axis with an open **1-cell (0.5 m) or 2-cell (1.0 m)** gap and open cells at both ends. Flush neighbors (0 m gap) and dead ends are ignored; contiguous cells per pair produce one warning. |
 | **Hatched exit zones** & click-to-inspect issues | **3. Fire-Exit Clear Zones (`EXIT_BLOCKED`)** | Reserves a **1.5 m deep (3-cell)** clear zone directly inside each fire exit across its doorway width. Raises an error if any solid occupies the zone or if no BFS-reachable 3 × 3 wheelchair footprint fits inside it. |
 | **Electrical Inspector**, voltage/breaker controls & colorblind-safe load bars | **4. Breaker Load (`BREAKER_OVERLOAD`)** | Sums assigned appliance watts per wall outlet against `voltage × breaker amps` (default 100 V × 15 A = 1,500 W; switchable to 120 V or 230 V). Bands: **≤ 80% OK (green)**, **> 80% to 100% High load (amber)**, **> 100% Overloaded (red error)**. |
-| **Per-booth & per-outlet** reassignment dropdowns | **5. Cord Walkway Crossings (`CORD_CROSSING`)** | Traces a straight line from each powered booth's center to its assigned wall outlet midpoint using exact segment-to-cell intersection. Raises one warning if the cord crosses any open, BFS-reachable floor cell. |
+| **Per-booth & per-outlet** reassignment dropdowns | **5. Cord Walkway Crossings (`CORD_CROSSING`)** | Traces a straight line for each powered appliance from its booth center to its assigned wall outlet midpoint using exact segment-to-cell intersection. Raises one warning if the cord crosses any open, BFS-reachable floor cell. |
 | **Booth category tags** (`Stage/Loud`, `Quiet/Sensory`, `Food`, `Tech/Demo`, `Info`) | **6. Acoustic Separation (`ACOUSTIC_CONFLICT`)** | Measures shortest edge-to-edge Euclidean distance between every `Stage/Loud` booth and every `Quiet/Sensory` booth. Pairs closer than **4.0 m** (8 cells) trigger a warning; 4.0 m and above pass. |
 
 Additional workflow features:
@@ -50,13 +50,13 @@ On load, **Gym Fair** opens with **3 deterministic safety issues**:
 
 **Fix in two moves:**
 1. **Widen the aisle (3 → 1 issues):** Toggle **Wheelchair Overlay** to see the green BFS reach stop at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east (or select it and press `→` twice). The aisle widens to 1.5 m, the BFS floods into the Robotics Club alcove, and both accessibility issues clear immediately.
-2. **Balance the circuit (1 → 0 issues):** Select **Hot Tea & Cocoa** (or click the **Breaker overloaded** issue in the Safety Scoreboard) and reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C sits at 1,200 W (80.0%, OK). The scoreboard flips to **100% Safe & Accessible**.
+2. **Balance the circuit (1 → 0 issues):** Select **Hot Tea & Cocoa** (or click **Outlet B** directly on the map or the **Breaker overloaded** issue in the Safety Scoreboard) and reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C sits at 1,200 W (80.0%, OK). The scoreboard flips to **100% Safe & Accessible**.
 
 ## Architecture
 
 ClearFloor is a static React + TypeScript + Vite single-page app with zero backend and zero third-party UI or runtime network dependencies:
 
-- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest — 77 passing tests):**
+- **`src/lib/` (Pure TypeScript engine, unit-tested with Vitest — 77 passing tests across 3 suites):**
   - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
   - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`), running in `< 10 ms` (median and p95, enforced by a performance test) on a 40 × 28 gym grid.
   - `state.ts` — schema validation (`validateLayout`), base64url `#l=...` hash serialization (with 32 KB safety cap), JSON export/import, placement/rotation/room-resize guards, and immutable 50-step undo/redo history reducer.
@@ -88,7 +88,7 @@ Solo entry by Kazuma Okamura, built during Cosmo Hacks 2026 (Dec 19, 2026 – Ja
 
 ## AI Disclosure
 
-AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection, pre-build audit/review, and build-period improvement/review passes), and Codex CLI (implementation during the build period). All algorithms (3 × 3 clearance-masked BFS, pinch-point detection, fire-exit zone checks, breaker-load aggregation, segment-to-cell cord crossing, acoustic distance, and URL-hash serialization) were reviewed and are understood by the entrant, who can explain the code and design decisions.
+AI tools were used as follows: Muse (planning and verification), Neon / Gemini 4 Neon High via Antigravity CLI (idea selection, pre-build audit/review, build-period improvement/review passes, and Remotion demo-video production/review), Codex CLI (implementation during the build period), and AI text-to-speech (`Helio` voice) for demo-video narration (verified with local `faster-whisper` ASR and MiniMax M3.1 Flash visual QA). All algorithms (3 × 3 clearance-masked BFS, pinch-point detection, fire-exit zone checks, breaker-load aggregation, segment-to-cell cord crossing, acoustic distance, computed fix hints, and URL-hash serialization) were reviewed and are understood by the entrant, who can explain the code and design decisions.
 
 ## License
 
