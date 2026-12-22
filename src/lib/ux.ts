@@ -1,4 +1,5 @@
-import { doorClearZone, outletPoint } from './audit';
+import type { KeyboardEvent } from 'react';
+import { canPlace, doorClearZone, outletPoint } from './audit';
 import type { AuditIssue, Booth, Door, Layout, LoadBand, Obstacle, Outlet } from './types';
 
 export const zoomLevels = [100, 150, 200, 300] as const;
@@ -56,6 +57,34 @@ export function isPrimarySelectionPointer(event: {
 
 export function isSelectionActivationKey(key: string): boolean {
   return key === 'Enter' || key === ' ';
+}
+
+/**
+ * Resolve the button that currently holds focus inside a dialog.
+ * Handles a focused child element (text or icon) inside the button.
+ */
+function focusedButton(target: EventTarget | null, buttons: HTMLButtonElement[]): HTMLButtonElement | null {
+  const candidate = target as { closest?: (selector: string) => unknown } | null;
+  const owner = typeof candidate?.closest === 'function' ? candidate.closest('button') : null;
+  const button = (owner as HTMLButtonElement | null) ?? (target as HTMLButtonElement | null);
+  return button && buttons.includes(button) ? button : null;
+}
+
+/**
+ * Keep Tab and Shift+Tab inside an open dialog by wrapping focus at its edges.
+ */
+export function wrapDialogTab(event: Pick<KeyboardEvent<HTMLElement>, 'key' | 'shiftKey' | 'target' | 'preventDefault'> & {
+  currentTarget: Pick<HTMLElement, 'querySelectorAll'>;
+}): void {
+  if (event.key !== 'Tab') return;
+  // Both dialogs contain only buttons as keyboard controls.
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const first = buttons[0];
+  const last = buttons[buttons.length - 1];
+  if (!first || !last) return;
+  if (focusedButton(event.target, buttons) !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
 }
 
 export function doorAriaLabel(
@@ -226,18 +255,18 @@ function isFrontAgainstWall(layout: Layout, booth: Booth): boolean {
   }
 }
 
-function directionFromOther(movable: SolidItem, anchor: SolidItem): { direction: string; gapCells: number } | null {
+function directionFromOther(movable: SolidItem, anchor: SolidItem) {
   if (movable.x >= anchor.x + anchor.widthCells) {
-    return { direction: 'east', gapCells: movable.x - (anchor.x + anchor.widthCells) };
+    return { direction: 'east', dx: 1, dy: 0, gapCells: movable.x - (anchor.x + anchor.widthCells) };
   }
   if (anchor.x >= movable.x + movable.widthCells) {
-    return { direction: 'west', gapCells: anchor.x - (movable.x + movable.widthCells) };
+    return { direction: 'west', dx: -1, dy: 0, gapCells: anchor.x - (movable.x + movable.widthCells) };
   }
   if (movable.y >= anchor.y + anchor.heightCells) {
-    return { direction: 'south', gapCells: movable.y - (anchor.y + anchor.heightCells) };
+    return { direction: 'south', dx: 0, dy: 1, gapCells: movable.y - (anchor.y + anchor.heightCells) };
   }
   if (anchor.y >= movable.y + movable.heightCells) {
-    return { direction: 'north', gapCells: anchor.y - (movable.y + movable.heightCells) };
+    return { direction: 'north', dx: 0, dy: -1, gapCells: anchor.y - (movable.y + movable.heightCells) };
   }
   return null;
 }
@@ -266,14 +295,18 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
       const first = findSolid(layout, issue.targetIds[0]);
       const second = findSolid(layout, issue.targetIds[1]);
       if (first && second) {
-        const movable = first.kind === 'booth' ? first : second.kind === 'booth' ? second : second;
+        const movable = first.kind === 'booth' ? first : second;
         const anchor = movable.id === first.id ? second : first;
         const rel = directionFromOther(movable, anchor);
         if (rel) {
-          const shiftMeters = Math.max(1, 3 - rel.gapCells) * step;
-          return `Move ${movable.displayName} ${rel.direction} by ${shiftMeters.toFixed(1)} m to open a 1.5 m aisle.`;
+          const shiftCells = Math.max(1, 3 - rel.gapCells);
+          const destination = { ...movable, x: movable.x + rel.dx * shiftCells, y: movable.y + rel.dy * shiftCells };
+          if (canPlace(layout, destination, movable.id)) {
+            const shiftMeters = shiftCells * step;
+            return `Move ${movable.displayName} ${rel.direction} by ${shiftMeters.toFixed(1)} m to open a 1.5 m aisle.`;
+          }
         }
-        return `Move ${movable.displayName} further from ${anchor.displayName} to open a 1.5 m aisle.`;
+        return `Reposition ${movable.displayName} or ${anchor.displayName} to leave a 1.5 m aisle between them.`;
       }
       return 'Separate the two items to leave at least a 1.5 m wide aisle.';
     }

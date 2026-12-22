@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import {
   canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, doorAriaLabel, facingLabel, isEditableElement,
   isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint, loadBandLabel, loadBandSymbol,
-  outletAriaLabel, resolveShortcut, severityLabel, stepZoom, zoomLevels,
+  outletAriaLabel, resolveShortcut, severityLabel, stepZoom, wrapDialogTab, zoomLevels,
 } from './ux';
 
 const baseKey = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
@@ -79,6 +79,55 @@ describe('keyboard shortcut resolution (TC-23)', () => {
   });
 });
 
+describe('dialog keyboard navigation', () => {
+  it('wraps both ends of the print controls and leaves Tab between them to the browser', () => {
+    const print = Object.assign(new EventTarget(), { focus: vi.fn() });
+    const close = Object.assign(new EventTarget(), { focus: vi.fn() });
+    const currentTarget = { querySelectorAll: vi.fn().mockReturnValue([print, close]) };
+    const preventDefault = vi.fn();
+    const event = { key: 'Tab', currentTarget, preventDefault };
+
+    wrapDialogTab({ ...event, shiftKey: false, target: print });
+    wrapDialogTab({ ...event, shiftKey: true, target: close });
+    wrapDialogTab({ ...event, key: 'Escape', shiftKey: false, target: close });
+    expect(preventDefault).not.toHaveBeenCalled();
+
+    wrapDialogTab({ ...event, shiftKey: false, target: close });
+    expect(print.focus).toHaveBeenCalledOnce();
+    wrapDialogTab({ ...event, shiftKey: true, target: print });
+    expect(close.focus).toHaveBeenCalledOnce();
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps both Tab and Shift+Tab on the audit guide’s single close button', () => {
+    const close = Object.assign(new EventTarget(), { focus: vi.fn() });
+    const currentTarget = { querySelectorAll: vi.fn().mockReturnValue([close]) };
+    const preventDefault = vi.fn();
+    const event = { key: 'Tab', target: close, currentTarget, preventDefault };
+
+    wrapDialogTab({ ...event, shiftKey: false });
+    wrapDialogTab({ ...event, shiftKey: true });
+    expect(close.focus).toHaveBeenCalledTimes(2);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it('still wraps focus when the focused button holds a nested element', () => {
+    const print = Object.assign(new EventTarget(), { focus: vi.fn() });
+    const close = Object.assign(new EventTarget(), { focus: vi.fn() });
+    const icon = { closest: () => close } as unknown as EventTarget;
+    const currentTarget = { querySelectorAll: vi.fn().mockReturnValue([print, close]) };
+    const preventDefault = vi.fn();
+    const event = { key: 'Tab', target: icon, currentTarget, preventDefault };
+
+    wrapDialogTab({ ...event, shiftKey: false });
+    expect(print.focus).toHaveBeenCalledOnce();
+    expect(preventDefault).toHaveBeenCalledOnce();
+
+    wrapDialogTab({ ...event, shiftKey: true, target: { closest: () => print } as unknown as EventTarget });
+    expect(close.focus).toHaveBeenCalledOnce();
+  });
+});
+
 describe('color-vision labels and issue fix guidance', () => {
   it('provides non-color text labels and symbols for load bands and severities', () => {
     expect(loadBandLabel('green')).toBe('OK');
@@ -107,6 +156,26 @@ describe('color-vision labels and issue fix guidance', () => {
     expect(hints.BREAKER_OVERLOAD).toContain('Hot Tea & Cocoa');
     expect(hints.BREAKER_OVERLOAD).toContain('Outlet C');
     expect(hints.BREAKER_OVERLOAD).toContain('Confirm spare circuit capacity with venue staff');
+  });
+
+  it('omits an exact aisle move when the landing area is occupied', () => {
+    const layout = presetA();
+    // The crate narrows the aisle beside Book & Zine Swap to 0.5 m.
+    layout.obstacles.push({ id: 'crate', label: 'Crate', x: 12, y: 8, widthCells: 1, heightCells: 1 });
+    const pinch = auditLayout(layout).issues.find(issue => issue.ruleCode === 'PINCH_POINT'
+      && issue.targetIds.includes('book-swap') && issue.targetIds.includes('crate'));
+    expect(pinch).toBeDefined();
+
+    // Moving the booth 1.0 m west would land on the bleacher stack, so no exact move is promised.
+    const hint = issueFixHint(pinch!, layout);
+    expect(hint).toBe('Reposition Book & Zine Swap or Crate to leave a 1.5 m aisle between them.');
+    expect(hint).not.toMatch(/by \d+\.\d m/);
+
+    // With the bleachers gone the same pinch gets the exact move the editor can apply.
+    const open = { ...layout, obstacles: layout.obstacles.filter(obstacle => obstacle.id !== 'bleachers') };
+    const openPinch = auditLayout(open).issues.find(issue => issue.ruleCode === 'PINCH_POINT'
+      && issue.targetIds.includes('book-swap') && issue.targetIds.includes('crate'));
+    expect(issueFixHint(openPinch!, open)).toBe('Move Book & Zine Swap west by 1.0 m to open a 1.5 m aisle.');
   });
 
   it('requires venue verification for the breaker rating when no modeled outlet can take the appliance', () => {

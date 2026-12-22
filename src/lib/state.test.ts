@@ -3,7 +3,7 @@ import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
   deleteOutlet, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
-  isValidBreakerAmps, minRoomSize, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid,
+  isValidBreakerAmps, maxHashPayloadLength, minRoomSize, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid,
   rotateBoothInLayout, validateLayout } from './state';
 
 describe('layout state', () => {
@@ -18,6 +18,58 @@ describe('layout state', () => {
     expect(importLayoutFromJson(exportLayoutToJson(layout))).toEqual(layout);
   });
 
+  it('accepts a valid share URL at the fragment limit and rejects the next byte', () => {
+    const layout = { ...presetC(), title: '祭り #2 & Makers 🛠️' };
+    const bytes = new TextEncoder().encode(JSON.stringify(layout)).length;
+    // Three UTF-8 bytes fit into four base64url characters at this boundary.
+    layout.title += 'a'.repeat((maxHashPayloadLength * 3) / 4 - bytes);
+    const url = new URL('https://example.test/clearfloor/?view=plan#previous');
+    url.hash = encodeLayoutToHash(layout);
+
+    expect(url.hash.length).toBe('#l='.length + maxHashPayloadLength);
+    expect(decodeLayoutFromHash(new URL(url.href).hash)).toEqual(layout);
+
+    url.hash = encodeLayoutToHash({ ...layout, title: `${layout.title}!` });
+    expect(url.hash.length).toBe('#l='.length + maxHashPayloadLength + 2);
+    expect(decodeLayoutFromHash(url.hash)).toBeNull();
+  });
+
+  it('rejects a share payload that is not in canonical base64url form', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const payloadBytes = (payload: string) => {
+      const remainder = payload.length % 4;
+      return 3 * Math.floor(payload.length / 4) + (remainder === 2 ? 1 : remainder === 3 ? 2 : 0);
+    };
+
+    // Pick a title whose payload keeps spare bits in the final base64url character.
+    let layout = presetA();
+    let payload = encodeLayoutToHash(layout).slice('#l='.length);
+    let padding = 0;
+    while (payloadBytes(payload) % 3 === 0) {
+      layout = { ...layout, title: `${layout.title}${'x'.repeat(++padding)}` };
+      payload = encodeLayoutToHash(layout).slice('#l='.length);
+    }
+
+    // Setting the spare bits changes the text but decodes to the same bytes, so only the
+    // canonical form of a share payload is accepted.
+    const lastValue = alphabet.indexOf(payload[payload.length - 1]);
+    const nonCanonical = payload.slice(0, -1) + alphabet[lastValue | 1];
+    expect(nonCanonical).not.toBe(payload);
+    expect(decodeLayoutFromHash('#l=' + nonCanonical)).toBeNull();
+    expect(decodeLayoutFromHash('#l=' + payload)).toEqual(layout);
+  });
+
+  it('rejects a share payload that decodes to a layout failing validation', () => {
+    const overlapping = presetC();
+    overlapping.booths = [
+      { id: 'a', name: 'A', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+      { id: 'b', name: 'B', category: 'Info', x: 6, y: 6, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const json = JSON.stringify(overlapping);
+    const payload = btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
+    expect(decodeLayoutFromHash('#l=' + payload)).toBeNull();
+  });
   it('TC-11 exports and re-imports valid JSON and rejects broken JSON safely', () => {
     const edited = presetA();
     edited.title = 'Custom School Fair';
@@ -161,6 +213,27 @@ describe('editing constraints and history', () => {
     });
     expect(history.future).toHaveLength(0);
     expect(history.present.title).toBe('Branch Edit');
+  });
+
+  it('keeps both history branches when a blocked move or unchanged assignment follows undo', () => {
+    const gym = presetA();
+    const moved = moveSolid(gym, 'book-swap', 9, 6)!;
+    const reassigned = reassignApplianceOutlet(moved, 'gym-kettle', 'outlet-c');
+    let history = createHistory(gym);
+    history = historyReducer(history, { type: 'edit', update: () => moved });
+    history = historyReducer(history, { type: 'edit', update: () => reassigned });
+    const undone = historyReducer(history, { type: 'undo' });
+
+    const blocked = historyReducer(undone, {
+      type: 'edit', update: current => moveSolid(current, 'book-swap', 7, 4) ?? current,
+    });
+    const unchanged = historyReducer(blocked, {
+      type: 'edit', update: current => reassignApplianceOutlet(current, 'gym-kettle', 'outlet-b'),
+    });
+    expect(blocked).toBe(undone);
+    expect(unchanged).toBe(undone);
+    expect(historyReducer(unchanged, { type: 'undo' }).present).toEqual(gym);
+    expect(historyReducer(unchanged, { type: 'redo' }).present).toEqual(reassigned);
   });
 
   it('TC-14 rotates a 6x4 booth near the East wall and clamps inside room bounds', () => {

@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App, { AuditGuideModal } from './App';
-import { presetC } from './lib/presets';
-import { encodeLayoutToHash } from './lib/state';
+import { presetA, presetC } from './lib/presets';
+import { encodeLayoutToHash, moveSolid, reassignApplianceOutlet } from './lib/state';
+import { ruleCodes } from './lib/types';
 
 function renderApp(hash = ''): string {
   vi.stubGlobal('window', {
@@ -50,5 +51,116 @@ describe('audit results', () => {
     expect(markup).toContain('median and 95th-percentile audit times below 10 ms');
     expect(markup).toContain('Browser drag and rendering times are outside the benchmark’s scope.');
     expect(markup).toContain('Confirm actual capacity and shared circuits with venue staff.');
+  });
+});
+
+describe('shared layouts and setup packets', () => {
+  it('renders a shared venue’s current booth geometry, assignments and per-outlet loads in the packet', () => {
+    const moved = moveSolid(presetA(), 'book-swap', 9, 6)!;
+    const layout = reassignApplianceOutlet(moved, 'gym-kettle', 'outlet-c');
+    layout.title = 'Marché & Makers #2 🛠️';
+    layout.room.voltage = 120;
+    layout.outlets = layout.outlets.map(outlet => outlet.id === 'outlet-c' ? { ...outlet, breakerAmps: 10 } : outlet);
+    const url = new URL('https://example.test/clearfloor/');
+    url.hash = encodeLayoutToHash(layout);
+    const markup = renderApp(new URL(url.href).hash);
+    const packet = markup.split('<section class="print-packet"')[1];
+
+    expect(markup).toContain('<h2 id="plan-heading">Marché &amp; Makers #2 🛠️</h2>');
+    expect(packet).toContain('<h1>Marché &amp; Makers #2 🛠️</h1>');
+    expect(packet).toContain('Room 20.0 × 14.0 m (0.5 m grid) • 120 V / 15 A default breaker');
+    expect(packet).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
+    expect(packet).toContain('<tr><td>Book &amp; Zine Swap</td><td>Info</td><td>4.5, 3.0</td><td>2.0 × 3.0</td><td>South</td><td>None</td></tr>');
+    expect(packet).toContain('<tr><td>Hot Tea &amp; Cocoa</td><td>Food</td><td>17.0, 5.5</td><td>3.0 × 2.0</td><td>West</td><td>Kettle (1200 W → Outlet C)</td></tr>');
+    expect(packet).toContain('<tr><td>Outlet B</td><td>E wall (8.0 m)</td><td>Takoyaki Griddle: Griddle (1000 W)</td><td>1000 W / 1800 W (55.6%)</td>');
+    expect(packet).toContain('<tr><td>Outlet C</td><td>E wall (6.0 m)</td><td>Hot Tea &amp; Cocoa: Kettle (1200 W)</td><td>1200 W / 1200 W (100.0%)</td><td><span class="load-badge amber">');
+    expect(packet).toContain('High load');
+  });
+
+  it('prints venue verification guidance alongside zero issues when the shared plan has no fire exits', () => {
+    const layout = presetC();
+    layout.doors = layout.doors.filter(door => door.kind === 'entrance');
+    const packet = renderApp(encodeLayoutToHash(layout)).split('<section class="print-packet"')[1];
+
+    expect(packet).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
+    expect(packet).toContain('Confirm actual exits, access routes, outlet capacity, and shared circuits with venue staff.');
+  });
+
+  it('announces a failed share link and opens the audited Gym Fair fallback on startup', () => {
+    const markup = renderApp('#l=!!!bad');
+
+    expect(markup).toContain('<div role="alert">This share link could not be read. The Gym Fair is open instead.</div>');
+    expect(markup).toContain('<h2 id="plan-heading">Gym Fair (3 Issues Demo)</h2>');
+    expect(markup).toMatch(/role="status">.*?3 modeled issues<\/span>/);
+  });
+});
+
+describe('accessible floor plan and dialog entry points', () => {
+  it('announces outlet and door controls in the editor while the printed plan is an image', () => {
+    const markup = renderApp();
+    const [editor, packet] = markup.split('<section class="print-packet"');
+
+    expect(editor).toMatch(/<g[^>]+role="button"[^>]+tabindex="0"[^>]+aria-label="Outlet B, Wall outlet \(Overloaded\)"[^>]+aria-pressed="false"/);
+    expect(editor).toMatch(/<g[^>]+role="button"[^>]+tabindex="0"[^>]+aria-label="North Fire Exit, Fire exit"[^>]+aria-pressed="false"/);
+    expect(packet).toContain('role="img" aria-label="Gym Fair (3 Issues Demo) floor plan"');
+    expect(packet).not.toMatch(/role="button"|tabindex=|aria-pressed=/);
+  });
+
+  it('announces dialog openers and labels the audit guide with its heading', () => {
+    const markup = renderApp();
+    const guide = renderToStaticMarkup(<AuditGuideModal open onClose={() => {}} />);
+
+    expect(markup).toMatch(/<button[^>]+aria-haspopup="dialog"[^>]*>Print Packet<\/button>/);
+    expect(markup).toMatch(/<button[^>]+aria-haspopup="dialog"[^>]*>How audits work<\/button>/);
+    expect(guide).toContain('role="dialog" aria-modal="true" aria-labelledby="audit-guide-title"');
+    expect(guide).toContain('<h2 id="audit-guide-title">How the audits work</h2>');
+  });
+});
+describe('editor plan labelling and history controls', () => {
+  it('labels the interactive plan and announces each booth’s modeled severity', () => {
+    const markup = renderApp();
+
+    expect(markup).toMatch(/<svg[^>]+role="group"[^>]+aria-label="Interactive floor plan"/);
+    expect(markup).toContain('aria-label="Robotics Club (Safety error)"');
+    expect(markup).toContain('aria-label="Book &amp; Zine Swap (Safety warning)"');
+    // The editor stays interactive until a dialog opens.
+    expect(markup).not.toContain('inert');
+  });
+
+  it('keeps undo and redo disabled until the history has steps', () => {
+    const markup = renderApp();
+
+    expect(markup).toContain('<button type="button" disabled="" title="Undo (Ctrl/Cmd+Z)">Undo</button>');
+    expect(markup).toContain('<button type="button" disabled="" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)">Redo</button>');
+  });
+
+  it('shows a shared venue with an unknown preset as an imported venue', () => {
+    const imported = { ...presetC(), presetId: 'X', title: 'Imported Venue' };
+    const markup = renderApp(encodeLayoutToHash(imported));
+
+    expect(markup).toContain('<option value="X" selected="">Imported venue</option>');
+    expect(markup).toContain('<h2 id="plan-heading">Imported Venue</h2>');
+  });
+});
+
+describe('print packet data', () => {
+  it('prints empty-state rows for a venue without booths or outlets', () => {
+    const blankPacket = renderApp(encodeLayoutToHash(presetC())).split('<section class="print-packet"')[1];
+
+    expect(blankPacket).toContain('<tr><td colSpan="6">No booths in this venue.</td></tr>');
+    expect(blankPacket).toContain('<tr><td>Outlet West</td><td>W wall (5.0 m)</td><td>Unused</td><td>0 W / 1500 W (0.0%)</td>');
+
+    const noOutlets = { ...presetC(), outlets: [] };
+    const noOutletPacket = renderApp(encodeLayoutToHash(noOutlets)).split('<section class="print-packet"')[1];
+    expect(noOutletPacket).toContain('<tr><td colSpan="5">No outlets in this venue.</td></tr>');
+  });
+});
+
+describe('audit guide accuracy', () => {
+  it('describes the same number of modeled checks as the engine runs', () => {
+    const guide = renderToStaticMarkup(<AuditGuideModal open onClose={() => {}} />);
+
+    expect(ruleCodes).toHaveLength(6);
+    expect(guide).toContain('ClearFloor runs six modeled checks locally in your browser as the layout changes.');
   });
 });

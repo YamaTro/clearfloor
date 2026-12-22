@@ -11,7 +11,7 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
 import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement, isPrimarySelectionPointer,
-  issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom } from './lib/ux';
+  issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom, wrapDialogTab } from './lib/ux';
 import type { ZoomLevel } from './lib/ux';
 
 const introStorageKey = 'clearfloor.introDismissed';
@@ -159,14 +159,14 @@ function Scoreboard({ layout, audit, summary, onIssue, onOpenAuditGuide }: {
         <h2 id="scoreboard-heading">Safety Scoreboard</h2>
         <div className="scoreboard-header-actions">
           <span className="issue-count-pill">{summary}</span>
-          <button type="button" className="text-link-button"
+          <button type="button" className="text-link-button" aria-haspopup="dialog"
             onClick={event => onOpenAuditGuide(event.currentTarget)}>
             How audits work
           </button>
         </div>
       </div>
       <IssueList layout={layout} issues={audit.issues} onSelect={onIssue} />
-      <h3>Electrical Circuits ({layout.room.voltage} V)</h3>
+      <h3>Outlet Loads ({layout.room.voltage} V)</h3>
       {audit.outletLoads.length === 0 && <p className="muted">No wall outlets in this venue.</p>}
       <ul className="circuits">
         {audit.outletLoads.map((load, index) => {
@@ -212,7 +212,7 @@ export function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () 
   return (
     <div className="modal-backdrop" role="presentation"
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="audit-guide-title">
+      <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="audit-guide-title" onKeyDown={wrapDialogTab}>
         <div className="modal-header">
           <div>
             <p className="modal-kicker">Transparent Safety Engine</p>
@@ -308,13 +308,14 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
     <div className={`print-shell${isPreview ? ' is-preview' : ''}`}
       role={isPreview ? 'dialog' : undefined}
       aria-modal={isPreview ? true : undefined}
-      aria-labelledby={isPreview ? 'print-preview-title' : undefined}>
+      aria-labelledby={isPreview ? 'print-preview-title' : undefined}
+      onKeyDown={isPreview ? wrapDialogTab : undefined}>
       {isPreview && (
         <div className="print-preview-bar">
           <div className="print-preview-bar-inner">
             <div>
               <strong id="print-preview-title">A4 Setup Packet Preview</strong>
-              <span className="muted"> Scaled floor plan, audit summary, booth directory, and circuit loads.</span>
+              <span className="muted"> Scaled floor plan, audit summary, booth directory, and outlet loads.</span>
             </div>
             <div className="tool-group">
               <button type="button" className="primary-button" onClick={() => window.print()}>Print / Save PDF</button>
@@ -344,6 +345,7 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
 
         <section className="print-section">
           <h2>Safety Audit ({summary})</h2>
+          <p className="muted">The checks use the geometry and outlet assignments in this plan. Confirm actual exits, access routes, outlet capacity, and shared circuits with venue staff.</p>
           <IssueList layout={layout} issues={audit.issues} />
         </section>
 
@@ -819,14 +821,14 @@ export default function App() {
 
   return (
     <>
-      <div className="app" aria-hidden={isModalOpen || undefined}>
+      <div className="app" inert={isModalOpen}>
         <header className="app-header">
           <div className="header-inner">
             <div className="brand">
               <span className="brand-symbol" aria-hidden="true"><i /><i /><i /></span>
               <div>
                 <h1>ClearFloor</h1>
-                <p>Accessible &amp; Safe Event Floor Planner</p>
+                <p>Event Floor Planner with Modeled Checks</p>
               </div>
             </div>
             <label className="preset-control">
@@ -858,7 +860,7 @@ export default function App() {
               <button type="button" onClick={exportJson}>Export JSON</button>
               <button type="button" onClick={() => fileInput.current?.click()}>Import JSON</button>
               <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => void importJson(event)} />
-              <button ref={printButtonRef} type="button" onClick={openPrintPreview}>Print Packet</button>
+              <button ref={printButtonRef} type="button" aria-haspopup="dialog" onClick={openPrintPreview}>Print Packet</button>
               <button type="button" aria-expanded={showIntro} onClick={toggleIntro}>Quick start</button>
               <button type="button" aria-haspopup="dialog" onClick={event => openAuditGuide(event.currentTarget)}>
                 How the audits work
@@ -872,7 +874,7 @@ export default function App() {
             <div className="intro-top">
               <div>
                 <h2 id="intro-heading">How ClearFloor works</h2>
-                <p className="muted">Plan a wheelchair-accessible, fire-safe, breaker-safe event venue in three steps:</p>
+                <p className="muted">Plan an event layout and review modeled access routes, fire-exit clearance, and outlet loads.</p>
               </div>
               <button type="button" onClick={dismissIntro}>Dismiss</button>
             </div>

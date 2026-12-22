@@ -47,6 +47,22 @@ describe('wheelchair access and exits', () => {
     expect(issuesFor(layout, 'UNREACHABLE_BOOTH')).toHaveLength(1);
   });
 
+  it('needs both cells of a two-cell front edge to be reachable', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'desk', name: 'Front Desk', category: 'Info', x: 12, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+    // The stool takes the left front cell, so only one of the two front cells stays reachable.
+    layout.obstacles = [{ id: 'stool', label: 'Stool', x: 12, y: 6, widthCells: 1, heightCells: 1 }];
+
+    const blocked = issuesFor(layout, 'UNREACHABLE_BOOTH');
+    expect(blocked.map(issue => issue.targetIds)).toEqual([['desk']]);
+    expect(blocked[0].cells).toEqual([{ x: 12, y: 6 }, { x: 13, y: 6 }]);
+
+    layout.obstacles = [];
+    expect(issuesFor(layout, 'UNREACHABLE_BOOTH')).toHaveLength(0);
+  });
+
   it('TC-04 flags an occupied fire-exit zone and clears it after moving the solid', () => {
     const layout = presetC();
     layout.obstacles.push({ id: 'crate', label: 'Crate', x: 13, y: 1, widthCells: 1, heightCells: 1 });
@@ -81,6 +97,33 @@ describe('wheelchair access and exits', () => {
     const result = auditLayout(layout);
     expect(result.reachableCells.has(cellKey(13, 2))).toBe(true);
     expect(result.issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED').map(issue => issue.targetIds)).toEqual([['north-exit']]);
+  });
+
+  it('seeds disconnected areas from both entrances without seeding from the fire exit', () => {
+    const layout = presetC();
+    layout.doors = [
+      { id: 'west-entry', label: 'West Entry', kind: 'entrance', wall: 'W', offsetCells: 8, widthCells: 3 },
+      { id: 'east-entry', label: 'East Entry', kind: 'entrance', wall: 'E', offsetCells: 8, widthCells: 3 },
+      { id: 'east-exit', label: 'East Exit', kind: 'fire_exit', wall: 'N', offsetCells: 21, widthCells: 3 },
+    ];
+    layout.obstacles = [{ id: 'divider', label: 'Divider', x: 14, y: 0, widthCells: 1, heightCells: 20 }];
+    layout.booths = [
+      { id: 'west-desk', name: 'West Desk', category: 'Info', x: 3, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+      { id: 'east-desk', name: 'East Desk', category: 'Info', x: 21, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+
+    const both = auditLayout(layout);
+    expect(both.issues).toEqual([]);
+    expect(both.reachableCells.has(cellKey(14, 8))).toBe(false);
+
+    layout.doors = layout.doors.filter(door => door.id !== 'east-entry');
+    const westOnly = auditLayout(layout);
+    expect(westOnly.issues.map(issue => [issue.ruleCode, issue.targetIds])).toEqual([
+      ['UNREACHABLE_BOOTH', ['east-desk']],
+      ['EXIT_BLOCKED', ['east-exit']],
+    ]);
+    expect(westOnly.reachableCells.has(cellKey(3, 6))).toBe(true);
+    expect(westOnly.reachableCells.has(cellKey(21, 6))).toBe(false);
   });
 });
 
@@ -202,6 +245,26 @@ describe('electrical audit', () => {
     expect(crossings[0].cells.some(cell => cell.x === 9 || cell.x === 10)).toBe(false);
     expect(crossings[0].cells.every(cell => result.reachableCells.has(cellKey(cell.x, cell.y)))).toBe(true);
     expect(new Set(crossings[0].cells.map(cell => cellKey(cell.x, cell.y))).size).toBe(crossings[0].cells.length);
+  });
+
+  it('marks cells crossed by a diagonal cord and excludes cells touched only at a corner', () => {
+    const layout = presetC();
+    layout.room = { ...layout.room, widthCells: 8, heightCells: 8 };
+    layout.doors = [{ ...layout.doors[0], offsetCells: 3 }];
+    layout.outlets = [{ ...layout.outlets[1], offsetCells: 4 }];
+    layout.booths = [
+      { id: 'demo', name: 'Demo', category: 'Tech/Demo', x: 0, y: 0, widthCells: 2, heightCells: 2, rotationDeg: 90 },
+    ];
+    layout.appliances = [{ id: 'amp', boothId: 'demo', outletId: 'outlet-east', applianceName: 'Amp', watts: 80 }];
+
+    const result = auditLayout(layout);
+    // The segment from (1,1) to (8,4.5) grazes the corners of two reachable cells at (3,2).
+    expect(result.reachableCells.has(cellKey(3, 1))).toBe(true);
+    expect(result.reachableCells.has(cellKey(2, 2))).toBe(true);
+    expect(result.issues.filter(issue => issue.ruleCode === 'CORD_CROSSING')).toMatchObject([{
+      targetIds: ['demo', 'outlet-east', 'amp'],
+      cells: [{ x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 2 }, { x: 5, y: 3 }, { x: 6, y: 3 }, { x: 7, y: 4 }],
+    }]);
   });
 });
 
