@@ -28,7 +28,7 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 | **Booth category tags** (`Stage/Loud`, `Quiet/Sensory`, `Food`, `Tech/Demo`, `Info`) | **6. Acoustic Separation (`ACOUSTIC_CONFLICT`)** | Measures the shortest edge-to-edge Euclidean distance for each `Stage/Loud` and `Quiet/Sensory` pair. Pairs closer than **4.0 m** trigger a warning. |
 
 - The in-app **How the audits work** dialog explains the grid and all six checks. Selecting a finding opens the affected item in the Inspector and shows a plain-English fix hint; the aisle hint validates its proposed destination with the same placement rule the editor uses, so it never promises a move the editor would reject.
-- Add or drag booths and obstacles, rotate booths, and inspect doors and outlets from presets or schema-validated JSON. JSON also supports custom dimensions, appliance wattages, and per-outlet ratings. An imported room must be between **8.0 × 6.0 m** and **30.0 × 20.0 m**, the range the room controls allow, so every accepted layout stays resizable.
+- Add or drag booths and obstacles, rotate booths, and inspect doors and outlets from presets or schema-validated JSON. JSON also supports custom dimensions, appliance wattages, and per-outlet ratings. An imported room must be between **8.0 × 6.0 m** and **30.0 × 20.0 m**, the range the room controls allow, so every accepted layout stays resizable. Imported appliance wattage must be **0–100,000 W** and breaker ratings **1–1,000 A**, so every accepted layout has a finite modeled load percentage.
 - Tab to a floor plan marker and press Enter or Space to select it. With a booth or obstacle focused, arrow keys move it by 0.5 m and `Delete` or `Backspace` removes it. `R` rotates a focused booth by 90°. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
 - The map uses patterns for booth categories, door zones, modeled reach, and issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
 - Copy a share link or use schema v1 JSON export and import. The A4 Setup Packet Preview opens the browser print dialog through **Print / Save PDF**.
@@ -57,7 +57,7 @@ ClearFloor is a static React 19, TypeScript, and Vite single-page app. React and
 
 - **`src/lib/`** contains the TypeScript audit, layout, and editor logic tested with Vitest.
   - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
-  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`). The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
+  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`, `formatLoadPercent`). The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
   - `state.ts` — schema validation (`validateLayout`), UTF-8 JSON as base64url with up to 32,768 encoded characters after `#l=`, JSON export/import, placement/rotation/room-resize guards, and an immutable history reducer with a 50-snapshot undo limit.
   - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
   - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, dialog Tab wrapping, and plain-English fix hints.
@@ -78,7 +78,7 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs 105 Vitest cases across four files in a single worker (`src/App.test.tsx` 14, `src/lib/audit.test.ts` 39, `src/lib/state.test.ts` 30, `src/lib/ux.test.ts` 22). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
+- `npm test` runs 116 Vitest cases across four files in a single worker (`src/App.test.tsx` 15, `src/lib/audit.test.ts` 44, `src/lib/state.test.ts` 34, `src/lib/ux.test.ts` 23). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period

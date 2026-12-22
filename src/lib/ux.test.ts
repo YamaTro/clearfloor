@@ -236,6 +236,23 @@ describe('color-vision labels and issue fix guidance', () => {
     const [missingEntry] = auditLayout(noEntrance).issues;
     expect(issueFixHint(missingEntry, noEntrance)).toContain('Add an entrance');
   });
+
+  it('TC-28 does not promise a route from an entrance the venue does not have', () => {
+    const withEntrance = presetC();
+    // A divider leaves the fire exit reachable in name only, so the exit needs a clear route.
+    withEntrance.obstacles.push({ id: 'divider', label: 'Divider', x: 0, y: 7, widthCells: 30, heightCells: 1 });
+    const [blocked] = auditLayout(withEntrance).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(blocked).toBeDefined();
+    expect(issueFixHint(blocked!, withEntrance)).toContain('main entrance');
+
+    const noEntrance = presetC();
+    noEntrance.doors = noEntrance.doors.filter(door => door.kind === 'fire_exit');
+    const [blockedExit] = auditLayout(noEntrance).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(blockedExit).toBeDefined();
+    const hint = issueFixHint(blockedExit!, noEntrance);
+    expect(hint).toContain('Add an entrance');
+    expect(hint).not.toMatch(/main entrance/i);
+  });
 });
 
 describe('floor plan zoom stepping and clamping', () => {

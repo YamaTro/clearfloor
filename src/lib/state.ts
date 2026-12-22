@@ -12,6 +12,11 @@ export const maxRoomWidthCells = 60;
 export const minRoomHeightCells = 12;
 export const maxRoomHeightCells = 40;
 export const historyLimit = 50;
+// Modeled electrical limits. They keep every accepted layout's load percentage finite and
+// readable, so an imported layout can never show a meaningless overload figure.
+export const maxApplianceWatts = 100_000;
+export const minBreakerAmps = 1;
+export const maxBreakerAmps = 1_000;
 const hashPrefix = '#l=';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -27,7 +32,7 @@ function isNumber(value: unknown): value is number {
 }
 
 export function isValidBreakerAmps(value: unknown): value is number {
-  return isNumber(value) && value > 0 && value * 100 > 0 && Number.isFinite(value * 230);
+  return isNumber(value) && value >= minBreakerAmps && value <= maxBreakerAmps;
 }
 
 function isRoom(value: unknown): value is Room {
@@ -109,7 +114,8 @@ function isOutlet(value: unknown, room: Room): value is Outlet {
 function isAppliance(value: unknown, boothIds: Set<string>, outletIds: Set<string>): value is Appliance {
   return isRecord(value) && isId(value.id) && isId(value.boothId) && isId(value.outletId)
     && boothIds.has(value.boothId) && outletIds.has(value.outletId)
-    && typeof value.applianceName === 'string' && isNumber(value.watts) && value.watts >= 0;
+    && typeof value.applianceName === 'string'
+    && isNumber(value.watts) && value.watts >= 0 && value.watts <= maxApplianceWatts;
 }
 
 export function validateLayout(value: unknown): Layout | null {

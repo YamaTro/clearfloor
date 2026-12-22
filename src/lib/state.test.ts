@@ -3,9 +3,9 @@ import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
   deleteOutlet, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
-  isValidBreakerAmps, maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minRoomHeightCells, minRoomSize,
-  minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid, rotateBoothInLayout,
-  validateLayout } from './state';
+  isValidBreakerAmps, maxApplianceWatts, maxBreakerAmps, maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells,
+  minBreakerAmps, minRoomHeightCells, minRoomSize, minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom,
+  resizeSolid, rotateBoothInLayout, validateLayout } from './state';
 
 describe('layout state', () => {
   it('TC-10 round-trips a complete layout with UTF-8 text', () => {
@@ -439,5 +439,59 @@ describe('editing constraints and history', () => {
     expect(isValidBreakerAmps(-5)).toBe(false);
     expect(isValidBreakerAmps(Number.NaN)).toBe(false);
     expect(isValidBreakerAmps(Number.POSITIVE_INFINITY)).toBe(false);
+  });
+});
+
+describe('modeled electrical import bounds', () => {
+  it('TC-28 accepts wattage and breaker ratings inside the modeled range', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 12, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+    layout.appliances = [
+      { id: 'amp', boothId: 'desk', outletId: 'outlet-east', applianceName: 'Amp', watts: maxApplianceWatts },
+    ];
+    expect(validateLayout(layout)).not.toBeNull();
+    expect(importLayoutFromJson(exportLayoutToJson(layout))).not.toBeNull();
+    expect(decodeLayoutFromHash(encodeLayoutToHash(layout))).not.toBeNull();
+
+    const rated = presetC();
+    rated.outlets[0].breakerAmps = maxBreakerAmps;
+    expect(validateLayout(rated)).not.toBeNull();
+    expect(isValidBreakerAmps(minBreakerAmps)).toBe(true);
+    expect(isValidBreakerAmps(maxBreakerAmps)).toBe(true);
+  });
+
+  it('TC-28 refuses wattage and breaker ratings outside the modeled range', () => {
+    const layout = presetC();
+    layout.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 12, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+    layout.appliances = [
+      { id: 'amp', boothId: 'desk', outletId: 'outlet-east', applianceName: 'Amp', watts: maxApplianceWatts + 1 },
+    ];
+    expect(validateLayout(layout)).toBeNull();
+    expect(importLayoutFromJson(exportLayoutToJson(layout))).toBeNull();
+    expect(decodeLayoutFromHash(encodeLayoutToHash(layout))).toBeNull();
+
+    const zeroAmps = presetC();
+    zeroAmps.outlets[0].breakerAmps = 0;
+    expect(validateLayout(zeroAmps)).toBeNull();
+
+    const hugeAmps = presetC();
+    hugeAmps.outlets[0].breakerAmps = maxBreakerAmps + 1;
+    expect(validateLayout(hugeAmps)).toBeNull();
+
+    const subMinimumAmps = presetC();
+    subMinimumAmps.outlets[0].breakerAmps = minBreakerAmps - 0.5;
+    expect(validateLayout(subMinimumAmps)).toBeNull();
+    expect(isValidBreakerAmps(minBreakerAmps - 0.5)).toBe(false);
+    expect(isValidBreakerAmps(maxBreakerAmps + 1)).toBe(false);
+
+    const room = presetC();
+    room.room.defaultBreakerAmps = 0;
+    expect(validateLayout(room)).toBeNull();
+    room.room.defaultBreakerAmps = maxBreakerAmps + 1;
+    expect(validateLayout(room)).toBeNull();
   });
 });

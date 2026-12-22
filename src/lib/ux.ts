@@ -327,6 +327,10 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
         const blockerName = 'name' in blocker ? blocker.name : blocker.label;
         return `Move ${blockerName} completely out of ${door.label}'s 1.5 m × 1.5 m clear zone.`;
       }
+      // Without an entrance there is no route to open, so do not point at a door that is absent.
+      if (!layout.doors.some(item => item.kind === 'entrance')) {
+        return `Add an entrance to the venue so there is a 1.5 m route to ${door.label}.`;
+      }
       return `Open a 1.5 m wide path from the main entrance to ${door.label}.`;
     }
 

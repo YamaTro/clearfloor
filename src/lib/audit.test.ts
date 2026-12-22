@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditLayout, canPlace, cellKey, loadBand, rectsOverlap } from './audit';
+import { auditLayout, canPlace, cellKey, formatLoadPercent, loadBand, rectsOverlap } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import type { AuditIssue, Layout } from './types';
 
@@ -421,5 +421,174 @@ describe('placement constraints', () => {
     expect(canPlace(layout, { ...touching, x: 7 }, robotics.id)).toBe(false);
     expect(canPlace(layout, { ...touching, x: -1 })).toBe(false);
     expect(canPlace(layout, { ...touching, widthCells: 0 })).toBe(false);
+  });
+});
+
+describe('dense layouts, issue identity and modeled loads', () => {
+  /**
+   * Independent implementation of the documented pinch rule: two solids separated by a 1- or
+   * 2-cell gap along one axis, overlapping along the other, with an open aisle on both sides
+   * of the gap. Used to prove the engine's pairwise scan reports exactly the same pairs.
+   */
+  function referencePinchPairs(layout: Layout): string[] {
+    const solids = [
+      ...layout.booths.map(item => ({ id: item.id, x: item.x, y: item.y, w: item.widthCells, h: item.heightCells })),
+      ...layout.obstacles.map(item => ({ id: item.id, x: item.x, y: item.y, w: item.widthCells, h: item.heightCells })),
+    ];
+    const open = (x: number, y: number) => x >= 0 && y >= 0
+      && x < layout.room.widthCells && y < layout.room.heightCells
+      && !solids.some(solid => x >= solid.x && x < solid.x + solid.w && y >= solid.y && y < solid.y + solid.h);
+    const pairs: string[] = [];
+    for (let i = 0; i < solids.length; i++) {
+      for (let j = i + 1; j < solids.length; j++) {
+        const a = solids[i];
+        const b = solids[j];
+        const overlapX = a.x < b.x + b.w && b.x < a.x + a.w;
+        const overlapY = a.y < b.y + b.h && b.y < a.y + a.h;
+        const gapX = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w));
+        const gapY = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h));
+        let found = false;
+        if ((gapX === 1 || gapX === 2) && overlapY) {
+          const left = a.x <= b.x ? a : b;
+          const right = a.x <= b.x ? b : a;
+          const gapStart = left.x + left.w;
+          const gapEnd = right.x;
+          const bandStart = Math.max(a.y, b.y);
+          const bandEnd = Math.min(a.y + a.h, b.y + b.h);
+          let allOpen = true;
+          let openBefore = false;
+          let openAfter = false;
+          for (let x = gapStart; x < gapEnd; x++) {
+            for (let y = bandStart; y < bandEnd; y++) if (!open(x, y)) allOpen = false;
+            if (open(x, bandStart - 1)) openBefore = true;
+            if (open(x, bandEnd)) openAfter = true;
+          }
+          found = allOpen && openBefore && openAfter;
+        } else if ((gapY === 1 || gapY === 2) && overlapX) {
+          const top = a.y <= b.y ? a : b;
+          const bottom = a.y <= b.y ? b : a;
+          const gapStart = top.y + top.h;
+          const gapEnd = bottom.y;
+          const bandStart = Math.max(a.x, b.x);
+          const bandEnd = Math.min(a.x + a.w, b.x + b.w);
+          let allOpen = true;
+          let openBefore = false;
+          let openAfter = false;
+          for (let y = gapStart; y < gapEnd; y++) {
+            for (let x = bandStart; x < bandEnd; x++) if (!open(x, y)) allOpen = false;
+            if (open(bandStart - 1, y)) openBefore = true;
+            if (open(bandEnd, y)) openAfter = true;
+          }
+          found = allOpen && openBefore && openAfter;
+        }
+        if (found) pairs.push([a.id, b.id].sort().join('|'));
+      }
+    }
+    return pairs;
+  }
+
+  function enginePinchPairs(layout: Layout): string[] {
+    return auditLayout(layout).issues
+      .filter(issue => issue.ruleCode === 'PINCH_POINT')
+      .map(issue => [...issue.targetIds].sort().join('|'))
+      .sort();
+  }
+
+  it('TC-28 reports exactly the pinch pairs a brute-force scan finds on dense and random layouts', () => {
+    const dense: Layout = {
+      ...presetC(),
+      room: { ...presetC().room, widthCells: 60, heightCells: 40 },
+      booths: [],
+      obstacles: [],
+    };
+    for (let y = 0; y < 40; y += 2) {
+      for (let x = 0; x < 60; x += 2) {
+        dense.obstacles.push({ id: `s${x}-${y}`, label: `S ${x} ${y}`, x, y, widthCells: 1, heightCells: 1 });
+      }
+    }
+    const densePairs = enginePinchPairs(dense);
+    expect(densePairs.length).toBeGreaterThan(0);
+    expect(new Set(densePairs).size).toBe(densePairs.length);
+    expect(densePairs).toEqual(referencePinchPairs(dense).sort());
+
+    let seed = 20261222;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let round = 0; round < 40; round++) {
+      const layout = presetC();
+      layout.obstacles = [];
+      for (let i = 0; i < 14; i++) {
+        const width = 1 + Math.floor(random() * 4);
+        const height = 1 + Math.floor(random() * 4);
+        const x = Math.floor(random() * (30 - width));
+        const y = Math.floor(random() * (20 - height));
+        const overlaps = layout.obstacles.some(other => other.x < x + width && x < other.x + other.widthCells
+          && other.y < y + height && y < other.y + other.heightCells);
+        if (overlaps) continue;
+        layout.obstacles.push({ id: `o${i}`, label: `O ${i}`, x, y, widthCells: width, heightCells: height });
+      }
+      expect(enginePinchPairs(layout)).toEqual(referencePinchPairs(layout).sort());
+    }
+  });
+
+  it('TC-28 audits a fully packed room without re-scanning every pair twice', () => {
+    const packed: Layout = {
+      ...presetC(),
+      room: { ...presetC().room, widthCells: 60, heightCells: 40 },
+      booths: [],
+      obstacles: [],
+    };
+    for (let y = 0; y < 40; y++) {
+      for (let x = 0; x < 60; x++) {
+        packed.obstacles.push({ id: `s${x}-${y}`, label: `S ${x} ${y}`, x, y, widthCells: 1, heightCells: 1 });
+      }
+    }
+    const start = performance.now();
+    const result = auditLayout(packed);
+    const elapsed = performance.now() - start;
+    // Touching solids leave no pinch, but every pair is still compared. The scan is pruned to
+    // the geometrically possible pairs, so a full 60 x 40 room stays far below the ~1.2 s an
+    // unpruned pairwise scan needs for the same 2.88 million pairs.
+    expect(result.issues.filter(issue => issue.ruleCode === 'PINCH_POINT')).toHaveLength(0);
+    expect(elapsed).toBeLessThan(500);
+  });
+  it('TC-29 keeps every issue id unique when imported ids contain the separator', () => {
+    const layout: Layout = {
+      ...presetC(),
+      booths: [],
+      obstacles: [
+        { id: 'a', label: 'A', x: 4, y: 4, widthCells: 4, heightCells: 4 },
+        { id: 'b:c', label: 'BC', x: 9, y: 4, widthCells: 4, heightCells: 4 },
+        { id: 'a:b', label: 'AB', x: 4, y: 12, widthCells: 4, heightCells: 4 },
+        { id: 'c', label: 'C', x: 9, y: 12, widthCells: 4, heightCells: 4 },
+      ],
+    };
+    const result = auditLayout(layout);
+    const pinches = result.issues.filter(issue => issue.ruleCode === 'PINCH_POINT');
+    expect(pinches).toHaveLength(2);
+    expect(new Set(pinches.map(issue => issue.id)).size).toBe(2);
+    expect(new Set(result.issues.map(issue => issue.id)).size).toBe(result.issues.length);
+  });
+
+  it('TC-30 reports extreme modeled loads without NaN or Infinity', () => {
+    expect(formatLoadPercent(146.6666)).toBe('146.7%');
+    expect(formatLoadPercent(0)).toBe('0.0%');
+    expect(formatLoadPercent(Number.POSITIVE_INFINITY)).toBe('over capacity');
+    expect(formatLoadPercent(Number.NaN)).toBe('over capacity');
+    expect(formatLoadPercent(6.6e306)).toBe('over 999999%');
+
+    const layout = presetC();
+    layout.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 12, y: 4, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+    layout.appliances = [
+      { id: 'amp', boothId: 'desk', outletId: 'outlet-east', applianceName: 'Amp', watts: 1e308 },
+    ];
+    const [overload] = auditLayout(layout).issues.filter(issue => issue.ruleCode === 'BREAKER_OVERLOAD');
+    expect(overload).toBeDefined();
+    expect(overload.message).not.toMatch(/NaN|Infinity/);
+    expect(overload.message).toContain('over 999999%');
   });
 });

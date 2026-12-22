@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import type { ChangeEvent, PointerEvent } from 'react';
 import { CategorySwatch, FloorPlan, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
-import { auditLayout, canPlace } from './lib/audit';
+import { auditLayout, canPlace, formatLoadPercent } from './lib/audit';
 import { presetA, presets } from './lib/presets';
 import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, encodeLayoutToHash,
-  exportLayoutToJson, historyReducer, importLayoutFromJson, isValidBreakerAmps, maxHashPayloadLength,
-  maxRoomHeightCells, maxRoomWidthCells, minRoomHeightCells, minRoomWidthCells, moveSolid,
+  exportLayoutToJson, historyReducer, importLayoutFromJson, isValidBreakerAmps, maxBreakerAmps,
+  maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
+  minRoomWidthCells, moveSolid,
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
@@ -81,7 +82,7 @@ function newSolidId(layout: Layout, kind: string): string {
 }
 
 function formatLoad(load: OutletLoad): string {
-  return `${load.loadWatts} W / ${load.limitWatts} W (${load.percent.toFixed(1)}%)`;
+  return `${load.loadWatts} W / ${load.limitWatts} W (${formatLoadPercent(load.percent)})`;
 }
 
 function MapLegend({ showReach, hasErrors, hasWarnings, compact = false }: {
@@ -1160,7 +1161,8 @@ export default function App() {
                       </select>
                     </label>
                     <label className="field"><span>Default breaker (A)</span>
-                      <input key={layout.room.defaultBreakerAmps} type="number" min={1} step="any"
+                      <input key={layout.room.defaultBreakerAmps} type="number"
+                        min={minBreakerAmps} max={maxBreakerAmps} step="any"
                         defaultValue={layout.room.defaultBreakerAmps}
                         onBlur={event => {
                           const amps = event.currentTarget.valueAsNumber;

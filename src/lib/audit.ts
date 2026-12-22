@@ -44,6 +44,18 @@ export function loadBand(percent: number): LoadBand {
   return 'red';
 }
 
+const maxShownLoadPercent = 999_999;
+
+/**
+ * Format a modeled load percentage for display. A ratio can overflow for extreme values, so it
+ * is reported as over capacity instead of a meaningless number.
+ */
+export function formatLoadPercent(percent: number): string {
+  if (!Number.isFinite(percent)) return 'over capacity';
+  if (percent > maxShownLoadPercent) return `over ${maxShownLoadPercent}%`;
+  return `${percent.toFixed(1)}%`;
+}
+
 export function doorClearZone(room: Room, door: Door): Rect {
   const horizontalDepth = Math.min(clearance, room.widthCells);
   const verticalDepth = Math.min(clearance, room.heightCells);
@@ -144,6 +156,20 @@ function wheelchairReach(layout: Layout, solidGrid: Uint8Array) {
   return { reachGrid, visited, footprintWidth, footprintHeight };
 }
 
+/**
+ * A pinch is only possible when two solids leave a 1- or 2-cell gap along one axis and still
+ * overlap along the other one. Testing that first keeps the pairwise scan cheap on dense
+ * layouts without changing which pairs are reported.
+ */
+function canPinch(a: Rect, b: Rect): boolean {
+  const gapX = Math.max(a.x - (b.x + b.widthCells), b.x - (a.x + a.widthCells));
+  const gapY = Math.max(a.y - (b.y + b.heightCells), b.y - (a.y + a.heightCells));
+  const overlapsY = a.y < b.y + b.heightCells && b.y < a.y + a.heightCells;
+  const overlapsX = a.x < b.x + b.widthCells && b.x < a.x + a.widthCells;
+  return (gapX === 1 || gapX === 2 ? overlapsY : false)
+    || (gapY === 1 || gapY === 2 ? overlapsX : false);
+}
+
 function gapBetween(a: Rect, b: Rect, axis: 'x' | 'y', isOpen: (x: number, y: number) => boolean) {
   const across = axis === 'x' ? 'y' : 'x';
   const gapDimension = axis === 'x' ? 'widthCells' : 'heightCells';
@@ -215,6 +241,14 @@ function cordCrossing(room: Room, booth: Booth, end: Cell, reachGrid: Uint8Array
 
 const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
 
+/**
+ * Escape the ':' and '%' characters of an imported id so joined issue ids stay unambiguous.
+ * Percent-encoding is avoided here because it throws on lone surrogates.
+ */
+function encodeIssueIdPart(part: string): string {
+  return part.replaceAll('%', '%25').replaceAll(':', '%3A');
+}
+
 export function auditLayout(layout: Layout): AuditResult {
   const { room, booths, obstacles, doors, outlets, appliances } = layout;
   const { widthCells, heightCells } = room;
@@ -244,7 +278,10 @@ export function auditLayout(layout: Layout): AuditResult {
   const issues: AuditIssue[] = [];
   const addIssue = (ruleCode: AuditIssue['ruleCode'], severity: AuditIssue['severity'], title: string,
     message: string, targetIds: string[], cells: Cell[] = []) => {
-    issues.push({ id: [ruleCode, ...targetIds].join(':'), ruleCode, severity, title, message, targetIds, cells });
+    // Imported ids may contain the ':' separator, so escape each part. That keeps every issue
+    // id unique, and the id is used as the React key of the issue list.
+    const id = [ruleCode, ...targetIds].map(encodeIssueIdPart).join(':');
+    issues.push({ id, ruleCode, severity, title, message, targetIds, cells });
   };
 
   for (const booth of booths) {
@@ -260,6 +297,7 @@ export function auditLayout(layout: Layout): AuditResult {
   for (const [index, first] of solids.entries()) {
     for (let next = index + 1; next < solids.length; next++) {
       const second = solids[next];
+      if (!canPinch(first, second)) continue;
       const pinch = gapBetween(first, second, 'x', isOpen) ?? gapBetween(first, second, 'y', isOpen);
       if (!pinch) continue;
       addIssue('PINCH_POINT', 'warning', 'Narrow aisle',
@@ -310,10 +348,12 @@ export function auditLayout(layout: Layout): AuditResult {
   const outletLoads = outlets.map(outlet => {
     const loadWatts = wattsByOutlet.get(outlet.id) ?? 0;
     const limitWatts = room.voltage * (outlet.breakerAmps ?? room.defaultBreakerAmps);
-    const percent = (loadWatts / limitWatts) * 100;
+    // A ratio can overflow for extreme values, so keep the percentage finite or explicitly over
+    // capacity instead of letting NaN or Infinity reach the scoreboard.
+    const percent = limitWatts > 0 ? (loadWatts / limitWatts) * 100 : loadWatts > 0 ? Number.POSITIVE_INFINITY : 0;
     if (loadWatts > limitWatts) {
       addIssue('BREAKER_OVERLOAD', 'error', 'Breaker overloaded',
-        `${outlet.label} draws ${loadWatts} W / ${limitWatts} W (${percent.toFixed(1)}%).`, [outlet.id]);
+        `${outlet.label} draws ${loadWatts} W / ${limitWatts} W (${formatLoadPercent(percent)}).`, [outlet.id]);
     }
     return { outletId: outlet.id, loadWatts, limitWatts, percent, band: loadBand(percent) };
   });
