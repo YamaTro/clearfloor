@@ -153,6 +153,24 @@ describe('pinch points', () => {
     expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(0);
   });
 
+  it('TC-27 reports a gap only while the aisle stays open on both sides of it', () => {
+    const layout = presetC();
+    layout.booths = [];
+    layout.obstacles = [
+      { id: 'a', label: 'A', x: 2, y: 4, widthCells: 4, heightCells: 4 },
+      { id: 'b', label: 'B', x: 8, y: 6, widthCells: 4, heightCells: 4 },
+    ];
+    expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(1);
+
+    // A solid that closes one side of the gap turns the aisle into a dead end.
+    layout.obstacles.push({ id: 'cap', label: 'Cap', x: 6, y: 5, widthCells: 2, heightCells: 1 });
+    expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(0);
+
+    // One open cell on that side is enough to keep the aisle a through route.
+    layout.obstacles[2].widthCells = 1;
+    expect(issuesFor(layout, 'PINCH_POINT')).toHaveLength(1);
+  });
+
   it('TC-26 reports a long 1-cell corridor once per pair', () => {
     const layout = presetC();
     layout.obstacles = [

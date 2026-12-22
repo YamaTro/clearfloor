@@ -189,6 +189,12 @@ describe('print packet data', () => {
 });
 
 describe('audit guide accuracy', () => {
+  it('describes the pinch rule the way the engine applies it', () => {
+    const guide = renderToStaticMarkup(<AuditGuideModal open onClose={() => {}} />);
+    expect(guide).toContain('the aisle stays open on both sides of that gap');
+    expect(guide).not.toContain('both ends of that gap');
+  });
+
   it('describes the same number of modeled checks as the engine runs', () => {
     const guide = renderToStaticMarkup(<AuditGuideModal open onClose={() => {}} />);
 

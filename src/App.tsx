@@ -240,7 +240,7 @@ export function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () 
           <article className="audit-guide-item">
             <h3>Pinch Points (Narrow Aisles)</h3>
             <p>
-              If two non-touching booths or obstacles overlap along one axis with a <strong>1-cell (0.5 m) or 2-cell (1.0 m)</strong> open gap between them—and open cells exist at both ends of that gap—ClearFloor raises one pinch-point warning for the pair. Flush neighbors (0 m gap) and dead ends are ignored.
+              If two non-touching booths or obstacles overlap along one axis with a <strong>1-cell (0.5 m) or 2-cell (1.0 m)</strong> open gap between them—and the aisle stays open on both sides of that gap—ClearFloor raises one pinch-point warning for the pair. Flush neighbors (0 m gap) and gaps that are closed on one side are ignored.
             </p>
           </article>
           <article className="audit-guide-item">

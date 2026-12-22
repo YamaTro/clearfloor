@@ -12,7 +12,6 @@ export const maxRoomWidthCells = 60;
 export const minRoomHeightCells = 12;
 export const maxRoomHeightCells = 40;
 export const historyLimit = 50;
-const maxRoomCells = 65_536;
 const hashPrefix = '#l=';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,8 +31,12 @@ export function isValidBreakerAmps(value: unknown): value is number {
 }
 
 function isRoom(value: unknown): value is Room {
-  return isRecord(value) && isInteger(value.widthCells, 1) && isInteger(value.heightCells, 1)
-    && value.widthCells * value.heightCells <= maxRoomCells && value.cellSizeMeters === 0.5
+  // An imported room must stay inside the range the room controls allow, so every
+  // accepted layout can still be resized by the editor.
+  return isRecord(value)
+    && isInteger(value.widthCells, minRoomWidthCells) && value.widthCells <= maxRoomWidthCells
+    && isInteger(value.heightCells, minRoomHeightCells) && value.heightCells <= maxRoomHeightCells
+    && value.cellSizeMeters === 0.5
     && voltages.some(voltage => voltage === value.voltage) && isValidBreakerAmps(value.defaultBreakerAmps);
 }
 
@@ -72,7 +75,7 @@ export function doorsOverlap(
 
 export function clampDoorOffset(room: Room, wall: Wall, widthCells: number, offsetCells: number): number | null {
   const maxOffset = wallLength(room, wall) - widthCells - 1;
-  if (!Number.isInteger(widthCells) || widthCells < 1 || maxOffset < 1) return null;
+  if (!Number.isInteger(widthCells) || widthCells < 1 || maxOffset < 1 || Number.isNaN(offsetCells)) return null;
   return Math.max(1, Math.min(Math.round(offsetCells), maxOffset));
 }
 

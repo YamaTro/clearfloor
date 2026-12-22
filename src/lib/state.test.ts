@@ -3,8 +3,9 @@ import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
   deleteOutlet, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
-  isValidBreakerAmps, maxHashPayloadLength, minRoomSize, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid,
-  rotateBoothInLayout, validateLayout } from './state';
+  isValidBreakerAmps, maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minRoomHeightCells, minRoomSize,
+  minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom, resizeSolid, rotateBoothInLayout,
+  validateLayout } from './state';
 
 describe('layout state', () => {
   it('TC-10 round-trips a complete layout with UTF-8 text', () => {
@@ -118,6 +119,41 @@ describe('layout state', () => {
     expect(validateLayout({ ...layout, outlets: [...layout.outlets, layout.outlets[0]] })).toBeNull();
     expect(validateLayout({ ...layout, appliances: [{ ...layout.appliances[0], outletId: 'missing' }] })).toBeNull();
     expect(importLayoutFromJson('{"schemaVersion":1,')).toBeNull();
+  });
+
+  it('TC-27 rejects a room size outside the range the editor can resize', () => {
+    const huge = presetC();
+    huge.room = { ...huge.room, widthCells: 100, heightCells: 100 };
+    huge.booths = [{ id: 'far', name: 'Far Booth', category: 'Info', x: 90, y: 90, widthCells: 4, heightCells: 4, rotationDeg: 0 }];
+    // The room control stops at 60 x 40 cells, so a larger room can never be resized back
+    // into the supported range once items sit in the far corner of the plan.
+    expect(validateLayout(huge)).toBeNull();
+    expect(importLayoutFromJson(exportLayoutToJson(huge))).toBeNull();
+    expect(decodeLayoutFromHash(encodeLayoutToHash(huge))).toBeNull();
+
+    const tiny = presetC();
+    tiny.room = { ...tiny.room, widthCells: 8, heightCells: 8 };
+    tiny.booths = [];
+    tiny.obstacles = [];
+    tiny.doors = [];
+    tiny.outlets = [];
+    expect(validateLayout(tiny)).toBeNull();
+  });
+
+  it('TC-27 accepts rooms at both ends of the supported range', () => {
+    const large = presetC();
+    large.room = { ...large.room, widthCells: maxRoomWidthCells, heightCells: maxRoomHeightCells };
+    expect(validateLayout(large)).toEqual(large);
+    expect(importLayoutFromJson(exportLayoutToJson(large))).toEqual(large);
+    expect(decodeLayoutFromHash(encodeLayoutToHash(large))).toEqual(large);
+
+    const small = presetC();
+    small.room = { ...small.room, widthCells: minRoomWidthCells, heightCells: minRoomHeightCells };
+    small.booths = [];
+    small.obstacles = [];
+    small.doors = [];
+    small.outlets = [];
+    expect(validateLayout(small)).toEqual(small);
   });
 
   it('TC-18 removes appliances and drops circuit load when a booth is deleted', () => {
@@ -321,6 +357,11 @@ describe('editing constraints and history', () => {
     expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 15, widthCells: 3 })).toBe(false);
     expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 16, widthCells: 3 })).toBe(true);
     expect(canPlaceDoor(layout, { wall: 'N', offsetCells: 13, widthCells: 3 }, 'north-exit')).toBe(true);
+
+    // A NaN offset has no valid clamped position, so the helper refuses it.
+    expect(clampDoorOffset(layout.room, 'N', 3, Number.NaN)).toBeNull();
+    expect(clampDoorOffset(layout.room, 'N', 3, Number.POSITIVE_INFINITY)).toBe(26);
+    expect(clampDoorOffset(layout.room, 'N', 3, Number.NEGATIVE_INFINITY)).toBe(1);
 
     // validateLayout rejects corner doors and overlapping same-wall doors.
     const cornerDoor = presetC();
