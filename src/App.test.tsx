@@ -66,10 +66,12 @@ describe('shared layouts and setup packets', () => {
     const markup = renderApp(new URL(url.href).hash);
     const packet = markup.split('<section class="print-packet"')[1];
 
-    expect(markup).toContain('<h2 id="plan-heading">Marché &amp; Makers #2 🛠️</h2>');
+    expect(markup).toContain('<h2 id="plan-heading" tabindex="-1">Marché &amp; Makers #2 🛠️</h2>');
     expect(packet).toContain('<h1>Marché &amp; Makers #2 🛠️</h1>');
     expect(packet).toContain('Room 20.0 × 14.0 m (0.5 m grid) • 120 V / 15 A default breaker');
     expect(packet).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
+    expect(packet).toContain('<h2 id="booth-directory-heading">Booth Directory</h2><table aria-labelledby="booth-directory-heading">');
+    expect(packet).toContain('<h2 id="outlet-load-table-heading">Outlet Load Table (120 V)</h2><table aria-labelledby="outlet-load-table-heading">');
     expect(packet).toContain('<tr><td>Book &amp; Zine Swap</td><td>Info</td><td>4.5, 3.0</td><td>2.0 × 3.0</td><td>South</td><td>None</td></tr>');
     expect(packet).toContain('<tr><td>Hot Tea &amp; Cocoa</td><td>Food</td><td>17.0, 5.5</td><td>3.0 × 2.0</td><td>West</td><td>Kettle (1200 W → Outlet C)</td></tr>');
     expect(packet).toContain('<tr><td>Outlet B</td><td>E wall (8.0 m)</td><td>Takoyaki Griddle: Griddle (1000 W)</td><td>1000 W / 1800 W (55.6%)</td>');
@@ -86,11 +88,15 @@ describe('shared layouts and setup packets', () => {
     expect(packet).toContain('Confirm actual exits, access routes, outlet capacity, and shared circuits with venue staff.');
   });
 
-  it('announces a failed share link and opens the audited Gym Fair fallback on startup', () => {
-    const markup = renderApp('#l=!!!bad');
+  it('keeps notice regions mounted with only message text and opens the audited Gym Fair fallback', () => {
+    const initial = renderApp();
+    expect(initial).toContain('<div class="visually-hidden" role="status"></div>');
+    expect(initial).toContain('<div class="visually-hidden" role="alert"></div>');
 
-    expect(markup).toContain('<div role="alert">This share link could not be read. The Gym Fair is open instead.</div>');
-    expect(markup).toContain('<h2 id="plan-heading">Gym Fair (3 Issues Demo)</h2>');
+    const markup = renderApp('#l=!!!bad');
+    expect(markup).toContain('<div class="visually-hidden" role="alert">This share link could not be read. The Gym Fair is open instead.</div>');
+    expect(markup).toContain('>Dismiss notice</button>');
+    expect(markup).toContain('<h2 id="plan-heading" tabindex="-1">Gym Fair (3 Issues Demo)</h2>');
     expect(markup).toMatch(/role="status">.*?3 modeled issues<\/span>/);
   });
 });
@@ -117,14 +123,40 @@ describe('accessible floor plan and dialog entry points', () => {
   });
 });
 describe('editor plan labelling and history controls', () => {
-  it('labels the interactive plan and announces each booth’s modeled severity', () => {
-    const markup = renderApp();
+  it('labels the interactive plan and exposes each solid’s category, severity and supported shortcuts', () => {
+    const [editor, packet] = renderApp().split('<section class="print-packet"');
 
-    expect(markup).toMatch(/<svg[^>]+role="group"[^>]+aria-label="Interactive floor plan"/);
-    expect(markup).toContain('aria-label="Robotics Club (Safety error)"');
-    expect(markup).toContain('aria-label="Book &amp; Zine Swap (Safety warning)"');
-    // The editor stays interactive until a dialog opens.
-    expect(markup).not.toContain('inert');
+    expect(editor).toMatch(/<svg[^>]+role="group"[^>]+aria-label="Interactive floor plan"/);
+    expect(editor).toMatch(/aria-label="Robotics Club, Tech\/Demo \(Modeled error\)"[^>]+aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Delete Backspace R"/);
+    expect(editor).toContain('aria-label="Book &amp; Zine Swap, Info (Modeled warning)"');
+    expect(editor).toMatch(/aria-label="Bleacher Stack, Obstacle[^"]*"[^>]+aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Delete Backspace"/);
+    expect(editor).not.toContain('inert');
+    expect(packet).not.toContain('aria-keyshortcuts');
+  });
+
+  it('uses the same distinct category patterns in both floor plans and their legend swatches', () => {
+    const [editor, packet] = renderApp().split('<section class="print-packet"');
+    const patternIds = new Set<string>();
+
+    for (const view of [editor, packet]) {
+      const textures = [...view.matchAll(/<g class="solid ([\w-]+)[^>]*>[\s\S]*?<rect class="solid-texture"[^>]+fill="url\(#([^)]+)\)"/g)];
+      const patterns = [...view.matchAll(/<pattern id="([^"]+)" class="([^"]+)"[^>]*>([^]*?)<\/pattern>/g)];
+      expect(new Set(textures.map(([, style]) => style))).toEqual(new Set(['food', 'tech', 'info', 'stage', 'quiet', 'obstacle']));
+      const drawings = new Set<string>();
+      for (const style of ['food', 'tech', 'info', 'stage', 'quiet', 'obstacle']) {
+        const id = textures.find(([, solidStyle]) => solidStyle === style)?.[2];
+        const drawing = patterns.find(([, patternId, patternStyle]) => patternId === id && patternStyle === style)?.[3];
+        const legend = patterns.find(([, patternId, patternStyle]) => patternId !== id && patternStyle === style);
+        expect(drawing).toBeTruthy();
+        expect(legend?.[3]).toBe(drawing);
+        expect(view).toContain(`fill="url(#${legend?.[1]})"`);
+        drawings.add(drawing!);
+        patternIds.add(id!);
+        patternIds.add(legend![1]);
+      }
+      expect(drawings.size).toBe(6);
+    }
+    expect(patternIds.size).toBe(24);
   });
 
   it('keeps undo and redo disabled until the history has steps', () => {
@@ -139,7 +171,7 @@ describe('editor plan labelling and history controls', () => {
     const markup = renderApp(encodeLayoutToHash(imported));
 
     expect(markup).toContain('<option value="X" selected="">Imported venue</option>');
-    expect(markup).toContain('<h2 id="plan-heading">Imported Venue</h2>');
+    expect(markup).toContain('<h2 id="plan-heading" tabindex="-1">Imported Venue</h2>');
   });
 });
 

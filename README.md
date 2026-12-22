@@ -29,10 +29,10 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 
 - The in-app **How the audits work** dialog explains the grid and all six checks. Selecting a finding opens the affected item in the Inspector and shows a plain-English fix hint; the aisle hint validates its proposed destination with the same placement rule the editor uses, so it never promises a move the editor would reject.
 - Add or drag booths and obstacles, rotate booths, and inspect doors and outlets from presets or schema-validated JSON. JSON also supports custom dimensions, appliance wattages, and per-outlet ratings.
-- Arrow keys move booths and obstacles by 0.5 m, `Delete` or `Backspace` removes them, and `R` rotates a selected booth by 90°. Use Enter or Space to select doors and outlets. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
-- The map uses dotted reach shading and hatched issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
+- Tab to a floor plan marker and press Enter or Space to select it. With a booth or obstacle focused, arrow keys move it by 0.5 m and `Delete` or `Backspace` removes it. `R` rotates a focused booth by 90°. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
+- The map uses patterns for booth categories, door zones, modeled reach, and issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
 - Copy a share link or use schema v1 JSON export and import. The A4 Setup Packet Preview opens the browser print dialog through **Print / Save PDF**.
-- Zoom buttons step through 100%, 150%, 200%, and 300%. Scroll the enlarged map to pan. Chromium touch emulation covered the overlay toggle, zoom, outlet selection, and a booth drag in separate browser checks.
+- Zoom buttons step through 100%, 150%, 200%, and 300%. Scroll the enlarged map to pan, or Tab to the map’s scroll area and use arrow keys. Chromium touch emulation covered the overlay toggle, zoom, outlet selection, and a booth drag in separate browser checks.
 
 ## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
 
@@ -46,7 +46,7 @@ ClearFloor includes three built-in presets: **Gym Fair (3 Issues Demo)**, **Comm
 
 Two edits clear all three modeled findings.
 
-1. **Widen the aisle (3 → 1 modeled issues).** Toggle **Wheelchair Overlay** to see where reach stops at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east or select it and press `→` twice. The aisle widens to 1.5 m, reach extends to Robotics Club's front, and both findings clear.
+1. **Widen the aisle (3 → 1 modeled issues).** Toggle **Wheelchair Overlay** to see where reach stops at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east or Tab to it and press `→` twice. The aisle widens to 1.5 m, reach extends to Robotics Club's front, and both findings clear.
 2. **Reassign the kettle (1 → 0 modeled issues).** Select **Hot Tea & Cocoa**, **Outlet B**, or the **Breaker overloaded** issue in the Safety Scoreboard. Reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C reaches 1,200 W (80.0%, the top of the green band). The header, Scoreboard, and print packet report **0 modeled issues**.
 
 The demo shows an earlier build. Its closing audit badge corresponds to **0 modeled issues** in the current app. The 80% figure is the top of the modeled outlet load’s green band, and the timing figure refers to the single-preset engine benchmark below.
@@ -78,7 +78,7 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs 102 Vitest cases across four files in a single worker (`src/App.test.tsx` 13, `src/lib/audit.test.ts` 39, `src/lib/state.test.ts` 30, `src/lib/ux.test.ts` 20). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
+- `npm test` runs 105 Vitest cases across four files in a single worker (`src/App.test.tsx` 14, `src/lib/audit.test.ts` 39, `src/lib/state.test.ts` 30, `src/lib/ux.test.ts` 22). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period

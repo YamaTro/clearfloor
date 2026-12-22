@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
-import { FloorPlan, categoryStyles, solidName } from './FloorPlan';
+import { CategorySwatch, FloorPlan, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
 import { auditLayout, canPlace } from './lib/audit';
 import { presetA, presets } from './lib/presets';
@@ -10,8 +10,9 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
-import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement, isPrimarySelectionPointer,
-  issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom, wrapDialogTab } from './lib/ux';
+import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement,
+  isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom,
+  wrapDialogTab } from './lib/ux';
 import type { ZoomLevel } from './lib/ux';
 
 const introStorageKey = 'clearfloor.introDismissed';
@@ -92,9 +93,9 @@ function MapLegend({ showReach, hasErrors, hasWarnings, compact = false }: {
   return (
     <ul className={`map-legend${compact ? ' compact-legend' : ''}`} aria-label="Floor plan legend">
       {categories.map(category => (
-        <li key={category}><span className={`swatch ${categoryStyles[category]}`} />{category}</li>
+        <li key={category}><CategorySwatch category={category} />{category}</li>
       ))}
-      <li><span className="swatch obstacle" />Obstacle</li>
+      <li><CategorySwatch category="Obstacle" />Obstacle</li>
       <li><span className="swatch entrance" />Entrance</li>
       <li><span className="swatch fire_exit" />Fire exit</li>
       <li><span className="swatch outlet-swatch" />Outlet</li>
@@ -318,8 +319,8 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
               <span className="muted"> Scaled floor plan, audit summary, booth directory, and outlet loads.</span>
             </div>
             <div className="tool-group">
-              <button type="button" className="primary-button" onClick={() => window.print()}>Print / Save PDF</button>
               <button ref={closeButtonRef} type="button" onClick={onClose}>Close Preview</button>
+              <button type="button" className="primary-button" onClick={() => window.print()}>Print / Save PDF</button>
             </div>
           </div>
         </div>
@@ -350,16 +351,16 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
         </section>
 
         <section className="print-section">
-          <h2>Booth Directory</h2>
-          <table>
+          <h2 id="booth-directory-heading">Booth Directory</h2>
+          <table aria-labelledby="booth-directory-heading">
             <thead>
               <tr>
-                <th>Booth</th>
-                <th>Category</th>
-                <th>Position (m)</th>
-                <th>Size (m)</th>
-                <th>Facing</th>
-                <th>Power</th>
+                <th scope="col">Booth</th>
+                <th scope="col">Category</th>
+                <th scope="col">Position (m)</th>
+                <th scope="col">Size (m)</th>
+                <th scope="col">Facing</th>
+                <th scope="col">Power</th>
               </tr>
             </thead>
             <tbody>
@@ -385,15 +386,15 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
         </section>
 
         <section className="print-section">
-          <h2>Outlet Load Table ({layout.room.voltage} V)</h2>
-          <table>
+          <h2 id="outlet-load-table-heading">Outlet Load Table ({layout.room.voltage} V)</h2>
+          <table aria-labelledby="outlet-load-table-heading">
             <thead>
               <tr>
-                <th>Outlet</th>
-                <th>Wall</th>
-                <th>Assigned Appliances</th>
-                <th>Load</th>
-                <th>Status</th>
+                <th scope="col">Outlet</th>
+                <th scope="col">Wall</th>
+                <th scope="col">Assigned Appliances</th>
+                <th scope="col">Load</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -439,6 +440,9 @@ export default function App() {
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
   const planRef = useRef<SVGSVGElement>(null);
   const planSurfaceRef = useRef<HTMLDivElement>(null);
+  const planHeadingRef = useRef<HTMLHeadingElement>(null);
+  const inspectorHeadingRef = useRef<HTMLHeadingElement>(null);
+  const introToggleRef = useRef<HTMLButtonElement>(null);
   const pendingScrollCenterRef = useRef<{ rx: number; ry: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const printButtonRef = useRef<HTMLButtonElement>(null);
@@ -456,6 +460,7 @@ export default function App() {
     ? audit.outletLoads.find(load => load.outletId === selectedOutlet.id)
     : undefined;
   const isModalOpen = printPreviewOpen || auditGuideOpen;
+  const isZoomed = zoom > defaultZoomLevel;
   const hasErrors = audit.issues.some(issue => issue.severity === 'error');
   const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
   const summary = `${audit.issues.length} modeled ${audit.issues.length === 1 ? 'issue' : 'issues'}`;
@@ -602,10 +607,10 @@ export default function App() {
     setSelectedId(id);
   }
 
-  function rotateBooth() {
+  function rotateBoothById(id: string) {
     clearDrag();
-    if (!selectedBooth) return;
-    const next = rotateBoothInLayout(committed, selectedBooth.id);
+    setSelectedId(id);
+    const next = rotateBoothInLayout(committed, id);
     if (!next) {
       setBanner({ message: 'Move the booth into open space before rotating it.', warning: true });
       return;
@@ -638,12 +643,19 @@ export default function App() {
     clearDrag();
     edit(current => 'name' in solid ? deleteBooth(current, solid.id) : deleteObstacle(current, solid.id));
     setSelectedId(null);
+    planHeadingRef.current?.focus();
+  }
+
+  function showRoomSettings() {
+    setSelectedId(null);
+    inspectorHeadingRef.current?.focus();
   }
 
   function selectIssue(issue: AuditIssue) {
     const target = issue.targetIds.find(id => committed.booths.some(booth => booth.id === id))
       ?? issue.targetIds[0];
     setSelectedId(target);
+    inspectorHeadingRef.current?.focus();
   }
 
   async function copyShareLink() {
@@ -703,6 +715,12 @@ export default function App() {
   function dismissIntro() {
     setShowIntro(false);
     persistIntroDismissed(true);
+    introToggleRef.current?.focus();
+  }
+
+  function dismissBanner() {
+    setBanner(null);
+    planHeadingRef.current?.focus();
   }
 
   function toggleIntro() {
@@ -766,7 +784,6 @@ export default function App() {
   shortcutHandlerRef.current = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
     const command = resolveShortcut(event, {
-      hasSelection: Boolean(selectedSolid),
       isEditableTarget: isEditableElement(event.target),
       isModalOpen,
     });
@@ -781,7 +798,11 @@ export default function App() {
           closeAuditGuide();
         } else {
           clearDrag();
-          setSelectedId(null);
+          if (inspectorHeadingRef.current?.parentElement?.contains(document.activeElement)) {
+            showRoomSettings();
+          } else {
+            setSelectedId(null);
+          }
         }
         break;
       case 'undo':
@@ -791,24 +812,6 @@ export default function App() {
       case 'redo':
         event.preventDefault();
         if (history.future.length) changeHistory('redo');
-        break;
-      case 'nudge':
-        if (selectedSolid) {
-          event.preventDefault();
-          nudge(selectedSolid, command.dx, command.dy);
-        }
-        break;
-      case 'rotate':
-        if (selectedBooth) {
-          event.preventDefault();
-          rotateBooth();
-        }
-        break;
-      case 'delete':
-        if (selectedSolid) {
-          event.preventDefault();
-          removeSolid(selectedSolid);
-        }
         break;
     }
   };
@@ -861,7 +864,8 @@ export default function App() {
               <button type="button" onClick={() => fileInput.current?.click()}>Import JSON</button>
               <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => void importJson(event)} />
               <button ref={printButtonRef} type="button" aria-haspopup="dialog" onClick={openPrintPreview}>Print Packet</button>
-              <button type="button" aria-expanded={showIntro} onClick={toggleIntro}>Quick start</button>
+              <button type="button" ref={introToggleRef} aria-expanded={showIntro}
+                onClick={toggleIntro}>Quick start</button>
               <button type="button" aria-haspopup="dialog" onClick={event => openAuditGuide(event.currentTarget)}>
                 How the audits work
               </button>
@@ -904,14 +908,16 @@ export default function App() {
           </section>
         )}
 
+        <div className="visually-hidden" role="status">{!banner?.warning && banner?.message}</div>
+        <div className="visually-hidden" role="alert">{banner?.warning && banner.message}</div>
         {banner && (
           <div className={`banner${banner.warning ? ' banner-warning' : ''}`}>
-            <div role={banner.warning ? 'alert' : 'status'}>
+            <div>
               {banner.message}
               {banner.link && <input type="text" aria-label="Share link" readOnly value={banner.link}
                 onFocus={event => event.currentTarget.select()} />}
             </div>
-            <button type="button" onClick={() => setBanner(null)}>Dismiss</button>
+            <button type="button" onClick={dismissBanner}>Dismiss notice</button>
           </div>
         )}
 
@@ -919,14 +925,14 @@ export default function App() {
           <section className="plan-panel" aria-labelledby="plan-heading">
             <div className="plan-heading">
               <div>
-                <h2 id="plan-heading">{layout.title}</h2>
+                <h2 id="plan-heading" ref={planHeadingRef} tabIndex={-1}>{layout.title}</h2>
                 <p>
                   {layout.room.widthCells * .5} × {layout.room.heightCells * .5} m
                   <span aria-hidden="true">/</span>0.5 m grid
-                  {zoom > defaultZoomLevel && (
+                  {isZoomed && (
                     <>
                       <span aria-hidden="true">/</span>
-                      <span>Zoomed {zoom}% (scroll plan to pan)</span>
+                      <span>Zoomed {zoom}% (scroll or focus the plan to pan with arrow keys)</span>
                     </>
                   )}
                 </p>
@@ -936,20 +942,20 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => changeZoom(stepZoom(zoom, 'out'))}
-                    disabled={!canZoomOut(zoom)}
+                    aria-disabled={!canZoomOut(zoom)}
                     aria-label="Zoom out"
                     title="Zoom out">−</button>
                   <button
                     type="button"
                     className="zoom-readout"
-                    onClick={resetZoom}
-                    disabled={zoom === defaultZoomLevel}
+                    onClick={() => { if (isZoomed) resetZoom(); }}
+                    aria-disabled={!isZoomed}
                     aria-label={`Zoom ${zoom}%, reset to 100%`}
                     title="Reset zoom to 100%">{zoom}%</button>
                   <button
                     type="button"
                     onClick={() => changeZoom(stepZoom(zoom, 'in'))}
-                    disabled={!canZoomIn(zoom)}
+                    aria-disabled={!canZoomIn(zoom)}
                     aria-label="Zoom in"
                     title="Zoom in">+</button>
                 </div>
@@ -962,28 +968,32 @@ export default function App() {
                 No booths in this venue yet. Click <strong>Add Booth</strong> above to place your first booth, or choose a preset from the top menu.
               </p>
             )}
-            <div ref={planSurfaceRef} className={`plan-surface${zoom > defaultZoomLevel ? ' is-zoomed' : ''}`}>
+            <div ref={planSurfaceRef} className={`plan-surface${isZoomed ? ' is-zoomed' : ''}`}
+              tabIndex={isZoomed ? 0 : undefined} role={isZoomed ? 'group' : undefined}
+              aria-label={isZoomed ? 'Pan the zoomed floor plan with arrow keys' : undefined}>
               <FloorPlan layout={layout} audit={audit} showReach={showReach} svgRef={planRef}
                 zoomPercent={zoom}
                 selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={setSelectedId}
-                onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge} />
+                onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge}
+                onRotate={rotateBoothById} onDelete={removeSolid} />
             </div>
             <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} />
-            <p className="shortcuts-hint" aria-label="Editor tips and keyboard shortcuts">
-              <span className="shortcuts-label">Shortcuts:</span>
+            <p className="shortcuts-hint">
+              <span className="shortcuts-label">With a booth or obstacle focused</span>
               <span><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> Move 0.5 m</span>
-              <span><kbd>R</kbd> Rotate</span>
+              <span><kbd>R</kbd> Rotate booth</span>
               <span><kbd>Del</kbd> Delete</span>
+            </p>
+            <p className="shortcuts-hint">
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Z</kbd> Undo</span>
-              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Y</kbd> Redo</span>
-              <span><kbd>Esc</kbd> Deselect</span>
-              <span>Zoom buttons + scroll to pan</span>
+              <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Shift</kbd><kbd>Z</kbd> Redo</span>
+              <span><kbd>Esc</kbd> Clear selection or close dialog</span>
             </p>
           </section>
 
           <aside className="sidebar" aria-label="Layout details and audit">
             <section className="panel inspector" aria-labelledby="inspector-heading">
-              <h2 id="inspector-heading">Inspector</h2>
+              <h2 id="inspector-heading" ref={inspectorHeadingRef} tabIndex={-1}>Inspector</h2>
               {selectedSolid ? (
                 <>
                   <label className="field">
@@ -1019,7 +1029,7 @@ export default function App() {
                     </>
                   )}
                   <div className="inspector-actions">
-                    {selectedBooth && <button type="button" onClick={rotateBooth}>Rotate 90° (R)</button>}
+                    {selectedBooth && <button type="button" onClick={() => rotateBoothById(selectedBooth.id)}>Rotate 90°</button>}
                     <button type="button" className="delete-button" onClick={() => removeSolid(selectedSolid)}>Delete</button>
                   </div>
                   {selectedBooth && (
@@ -1030,7 +1040,8 @@ export default function App() {
                       {layout.appliances.filter(item => item.boothId === selectedBooth.id).map(appliance => (
                         <label className="field" key={appliance.id}>
                           <span>{appliance.applianceName} <span className="muted">({appliance.watts} W)</span></span>
-                          <select aria-label={`${appliance.applianceName} outlet`} value={appliance.outletId}
+                          <select aria-label={`${appliance.applianceName} (${appliance.watts} W) outlet`}
+                            value={appliance.outletId}
                             onChange={event => {
                               const outletId = event.currentTarget.value;
                               edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
@@ -1063,10 +1074,12 @@ export default function App() {
                       return (
                         <label className="field" key={appliance.id}>
                           <span>{boothName} — {appliance.applianceName} <span className="muted">({appliance.watts} W)</span></span>
-                          <select aria-label={`${boothName} ${appliance.applianceName} outlet`} value={appliance.outletId}
+                          <select aria-label={`${boothName} — ${appliance.applianceName} (${appliance.watts} W) outlet`}
+                            value={appliance.outletId}
                             onChange={event => {
                               const outletId = event.currentTarget.value;
                               edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
+                              inspectorHeadingRef.current?.focus();
                             }}>
                             {layout.outlets.map(outlet => <option key={outlet.id} value={outlet.id}>{outlet.label}</option>)}
                           </select>
@@ -1075,7 +1088,7 @@ export default function App() {
                     })}
                   </div>
                   <div className="inspector-actions">
-                    <button type="button" onClick={() => setSelectedId(null)}>Back to room settings</button>
+                    <button type="button" onClick={showRoomSettings}>Back to room settings</button>
                   </div>
                 </>
               ) : selectedDoor ? (
@@ -1090,17 +1103,17 @@ export default function App() {
                   </p>
                   <p className="muted">
                     {selectedDoor.kind === 'fire_exit'
-                      ? 'Keep the 1.5 m deep clear zone directly inside this fire exit free of booths and obstacles, and connected to an entrance by a 1.5 m wheelchair path.'
+                      ? 'The model checks whether a clear 1.5 m × 1.5 m footprint can reach this exit zone from an entrance.'
                       : 'Wheelchair reachability starts from every clear 1.5 × 1.5 m footprint inside this entrance clear zone. Keep the doorway clear so visitors can enter.'}
                   </p>
                   <div className="inspector-actions">
-                    <button type="button" onClick={() => setSelectedId(null)}>Back to room settings</button>
+                    <button type="button" onClick={showRoomSettings}>Back to room settings</button>
                   </div>
                 </>
               ) : (
                 <>
                   <p className="muted inspector-empty">
-                    No item selected. Click or drag any booth or obstacle—or click a door or outlet—on the floor plan to inspect it, or adjust room settings below.
+                    Select a floor plan item with Enter, Space, or a click to inspect it, or adjust room settings below.
                   </p>
                   <p className="room-info">{layout.booths.length} booths <span aria-hidden="true">/</span> {layout.doors.length} doors <span aria-hidden="true">/</span> {layout.outlets.length} outlets</p>
                   <div className="room-fields">

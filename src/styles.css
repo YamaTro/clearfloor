@@ -29,11 +29,22 @@ button { font-size: .84rem; font-weight: 650; padding: .4rem .72rem; white-space
 button:hover:not(:disabled) { background: #e8f2ef; border-color: #83a9a1; }
 button:disabled { cursor: default; color: #64777b; background: #eaf0ef; border-color: #d3dfdd; }
 input:not([type="file"]), select { width: 100%; min-width: 0; padding: .36rem .52rem; }
-:focus-visible { outline: 2.5px solid #006d61; outline-offset: 2px; }
+:focus-visible, #plan-heading:focus, #inspector-heading:focus {
+  outline: 2.5px solid #006d61;
+  outline-offset: 2px;
+}
 h1, h2, h3, p { margin: 0; }
 h2 { font-size: 1.04rem; letter-spacing: -.025em; line-height: 1.25; }
 h3 { font-size: .91rem; letter-spacing: -.015em; }
 .muted { color: var(--muted); font-size: .8rem; }
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .app-header { background: #122f3a; color: #f6fffc; border-bottom: 3px solid #348f80; }
 .app-header :focus-visible { outline-color: #9ff0db; }
@@ -145,7 +156,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   background: #e3f2ed;
   font-size: .85rem;
 }
-.banner > div { min-width: 0; flex: 1; }
+.banner > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .banner input { display: block; margin-top: .35rem; }
 .banner-warning { background: #fff2df; border-color: #e2b378; }
 
@@ -186,6 +197,12 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .zoom-controls button:hover:not(:disabled),
 .zoom-controls button:focus-visible { position: relative; z-index: 1; }
 .zoom-controls .zoom-readout { min-inline-size: 56px; font-size: .8rem; }
+.zoom-controls button[aria-disabled="true"] {
+  cursor: default;
+  color: #64777b;
+  background: #eaf0ef;
+  border-color: #d3dfdd;
+}
 .plan-surface {
   padding: .4rem .25rem;
   background: #dfeae8;
@@ -202,6 +219,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
+.plan-surface:focus-visible { outline-offset: -3px; }
 .floor-svg { display: block; width: 100%; max-height: 670px; touch-action: pan-x pan-y; user-select: none; }
 .floor-svg-zoomed { max-height: none; height: auto; }
 .room-fill { fill: #fbfdfc; }
@@ -222,15 +240,32 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .info { --solid-fill: #d0e5e7; --solid-edge: #3b6570; }
 .obstacle { --solid-fill: #d9e0df; --solid-edge: #4d656b; }
 .solid-shape { fill: var(--solid-fill); stroke: var(--solid-edge); stroke-width: .075; }
-.solid-label { fill: #132e36; font-size: .46px; font-weight: 680; pointer-events: none; }
+.solid-texture { pointer-events: none; }
+.category-hatch { stroke: var(--solid-edge); stroke-width: .11; opacity: .55; }
+.category-dot { fill: var(--solid-edge); opacity: .55; }
+.solid-label {
+  fill: #132e36;
+  stroke: var(--solid-fill);
+  stroke-width: .09;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font-size: .46px;
+  font-weight: 680;
+  pointer-events: none;
+}
 .front-mark { fill: var(--solid-edge); pointer-events: none; }
 .solid:hover .solid-shape { stroke-width: .135; }
-.solid.selected .solid-shape, .solid:focus-visible .solid-shape {
+.solid.selected .solid-shape {
   stroke: #004e47;
   stroke-width: .19;
   paint-order: fill stroke;
 }
-.solid:focus-visible .solid-shape { stroke-dasharray: .24 .12; }
+.solid:focus-visible .solid-shape {
+  stroke: #004e47;
+  stroke-width: 2px;
+  stroke-dasharray: 4px 2px;
+  vector-effect: non-scaling-stroke;
+}
 .invalid-preview { --solid-fill: #f5a8b1; --solid-edge: #a6213c; opacity: .75; pointer-events: none; }
 
 .solid-issue-badge { pointer-events: none; }
@@ -252,8 +287,9 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .door.interactive:hover .door-zone { stroke-width: .12; }
 .door.interactive:focus-visible .door-zone {
   stroke: #004e47;
-  stroke-width: .17;
-  stroke-dasharray: .24 .12;
+  stroke-width: 2px;
+  stroke-dasharray: 4px 2px;
+  vector-effect: non-scaling-stroke;
 }
 .door.interactive:focus-visible .door-edge { stroke: #004e47; stroke-width: .29; }
 .wall-label { fill: var(--mark); font-size: .42px; font-weight: 720; }
@@ -268,8 +304,9 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .outlet.interactive:focus-visible .outlet-hit {
   stroke: #004e47;
   stroke-opacity: 1;
-  stroke-width: .12;
-  stroke-dasharray: .2 .1;
+  stroke-width: 2px;
+  stroke-dasharray: 4px 2px;
+  vector-effect: non-scaling-stroke;
 }
 .outlet.interactive:focus-visible .outlet-dot { stroke: #004e47; stroke-width: .16; }
 .selected-marker .door-zone { stroke-width: .14; }
@@ -303,6 +340,14 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   border-radius: 2px;
   background: var(--solid-fill, var(--mark-fill));
   border: 1px solid var(--solid-edge, var(--mark));
+}
+.swatch.entrance, .swatch.fire_exit {
+  background-image: repeating-linear-gradient(45deg, var(--mark) 0 1px, transparent 1px 5px);
+}
+.swatch.fire_exit {
+  background-image:
+    repeating-linear-gradient(45deg, var(--mark) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(-45deg, var(--mark) 0 1px, transparent 1px 5px);
 }
 .outlet-swatch { --mark: #315d83; background: var(--mark); border-radius: 50%; width: .58rem; height: .58rem; }
 .reach-swatch {
@@ -350,6 +395,9 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .inspector h2, .scoreboard h2 { margin-bottom: .55rem; }
 .inspector-empty { margin-bottom: .45rem; }
 .field { display: grid; gap: .2rem; min-width: 0; font-size: .76rem; font-weight: 640; }
+.field > span, .inspector-selected-head h3, .circuit-name-group strong, .issue-heading-text, .print-header {
+  overflow-wrap: anywhere;
+}
 .field + .field { margin-top: .48rem; }
 .field input, .field select { font-size: .83rem; font-weight: 480; }
 .room-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: .55rem; }
@@ -372,6 +420,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .scoreboard-header h2 { margin-bottom: 0; }
 .scoreboard-header-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: .42rem;
 }
@@ -438,7 +487,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .scoreboard h3 { margin: .85rem 0 .42rem; }
 .circuits li + li { margin-top: .56rem; }
 .circuit-label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .18rem .4rem; font-size: .76rem; }
-.circuit-name-group { display: inline-flex; align-items: center; gap: .38rem; }
+.circuit-name-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .38rem; min-width: 0; }
 .circuit-watts { color: #415b63; font-variant-numeric: tabular-nums; }
 .load-badge {
   display: inline-flex;
@@ -589,7 +638,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .print-section { margin-top: .85rem; }
 .print-section h2 { margin-bottom: .4rem; font-size: 1rem; color: #122f3a; }
 .print-packet table { border-collapse: collapse; width: 100%; text-align: left; font-size: .8rem; }
-.print-packet th, .print-packet td { border: 1px solid #9eb2b0; padding: .34rem .45rem; vertical-align: top; overflow-wrap: break-word; }
+.print-packet th, .print-packet td { border: 1px solid #9eb2b0; padding: .34rem .45rem; vertical-align: top; overflow-wrap: anywhere; }
 .print-packet th { background: #edf4f3; font-weight: 700; }
 
 @media (max-width: 1030px) {
@@ -611,6 +660,8 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   .floor-svg-zoomed { max-height: none; }
   .plan-surface.is-zoomed { max-height: 68vh; }
   button { min-block-size: 40px; }
+  /* The class rule above is more specific than the mobile `button` rule. */
+  .text-link-button { min-block-size: 40px; }
   .print-header { flex-direction: column; }
   .print-packet { padding: 1rem; width: calc(100% - 1rem); }
 }
@@ -622,6 +673,8 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   .plan-actions { flex-wrap: wrap; }
   .map-legend, .shortcuts-hint { padding-inline: .68rem; }
   .room-fields { grid-template-columns: 1fr; }
+  .print-packet th, .print-packet td { padding: .28rem .22rem; }
+  .print-packet td .load-badge { white-space: normal; }
 }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }

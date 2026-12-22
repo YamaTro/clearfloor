@@ -2,39 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import {
-  canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, doorAriaLabel, facingLabel, isEditableElement,
-  isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint, loadBandLabel, loadBandSymbol,
-  outletAriaLabel, resolveShortcut, severityLabel, stepZoom, wrapDialogTab, zoomLevels,
+  canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, doorAriaLabel, facingLabel,
+  isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint, loadBandLabel,
+  loadBandSymbol, outletAriaLabel, resolveMarkerKey, resolveShortcut, severityLabel, stepZoom, wrapDialogTab,
+  zoomLevels,
 } from './ux';
 
 const baseKey = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
 
 describe('keyboard shortcut resolution (TC-23)', () => {
-  it('resolves arrow nudges, rotate, delete, and escape when a solid is selected', () => {
-    const ctx = { hasSelection: true, isEditableTarget: false };
-    expect(resolveShortcut({ ...baseKey, key: 'ArrowUp' }, ctx)).toEqual({ type: 'nudge', dx: 0, dy: -1 });
-    expect(resolveShortcut({ ...baseKey, key: 'ArrowDown' }, ctx)).toEqual({ type: 'nudge', dx: 0, dy: 1 });
-    expect(resolveShortcut({ ...baseKey, key: 'ArrowLeft' }, ctx)).toEqual({ type: 'nudge', dx: -1, dy: 0 });
-    expect(resolveShortcut({ ...baseKey, key: 'ArrowRight' }, ctx)).toEqual({ type: 'nudge', dx: 1, dy: 0 });
-    expect(resolveShortcut({ ...baseKey, key: 'r' }, ctx)).toEqual({ type: 'rotate' });
-    expect(resolveShortcut({ ...baseKey, key: 'R' }, ctx)).toEqual({ type: 'rotate' });
-    expect(resolveShortcut({ ...baseKey, key: 'Delete' }, ctx)).toEqual({ type: 'delete' });
-    expect(resolveShortcut({ ...baseKey, key: 'Backspace' }, ctx)).toEqual({ type: 'delete' });
+  it('keeps editing keys off the global handler so focused controls can receive them', () => {
+    const ctx = { isEditableTarget: false };
+    for (const key of ['ArrowRight', 'r', 'Delete', 'Backspace']) {
+      expect(resolveShortcut({ ...baseKey, key }, ctx)).toBeNull();
+    }
     expect(resolveShortcut({ ...baseKey, key: 'Escape' }, ctx)).toEqual({ type: 'deselect' });
-  });
-
-  it('ignores selection-only shortcuts when nothing is selected, while keeping undo/redo/esc active', () => {
-    const ctx = { hasSelection: false, isEditableTarget: false };
-    expect(resolveShortcut({ ...baseKey, key: 'ArrowRight' }, ctx)).toBeNull();
-    expect(resolveShortcut({ ...baseKey, key: 'r' }, ctx)).toBeNull();
-    expect(resolveShortcut({ ...baseKey, key: 'Delete' }, ctx)).toBeNull();
-    expect(resolveShortcut({ ...baseKey, key: 'Backspace' }, ctx)).toBeNull();
-    expect(resolveShortcut({ ...baseKey, key: 'Escape' }, ctx)).toEqual({ type: 'deselect' });
-    expect(resolveShortcut({ ...baseKey, key: 'z', ctrlKey: true }, ctx)).toEqual({ type: 'undo' });
   });
 
   it('resolves Ctrl/Cmd+Z undo and Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo without hijacking Ctrl+R', () => {
-    const ctx = { hasSelection: true, isEditableTarget: false };
+    const ctx = { isEditableTarget: false };
     expect(resolveShortcut({ ...baseKey, key: 'z', ctrlKey: true }, ctx)).toEqual({ type: 'undo' });
     expect(resolveShortcut({ ...baseKey, key: 'z', metaKey: true }, ctx)).toEqual({ type: 'undo' });
     expect(resolveShortcut({ ...baseKey, key: 'Z', ctrlKey: true, shiftKey: true }, ctx)).toEqual({ type: 'redo' });
@@ -47,7 +33,7 @@ describe('keyboard shortcut resolution (TC-23)', () => {
   });
 
   it('blocks all shortcuts while typing in editable controls', () => {
-    const ctx = { hasSelection: true, isEditableTarget: true };
+    const ctx = { isEditableTarget: true };
     for (const event of [
       { ...baseKey, key: 'ArrowRight' },
       { ...baseKey, key: 'r' },
@@ -62,7 +48,7 @@ describe('keyboard shortcut resolution (TC-23)', () => {
   });
 
   it('allows only Escape when a modal overlay is open', () => {
-    const ctx = { hasSelection: true, isEditableTarget: false, isModalOpen: true };
+    const ctx = { isEditableTarget: false, isModalOpen: true };
     expect(resolveShortcut({ ...baseKey, key: 'Escape' }, ctx)).toEqual({ type: 'deselect' });
     expect(resolveShortcut({ ...baseKey, key: 'z', ctrlKey: true }, ctx)).toBeNull();
     expect(resolveShortcut({ ...baseKey, key: 'Delete' }, ctx)).toBeNull();
@@ -76,6 +62,32 @@ describe('keyboard shortcut resolution (TC-23)', () => {
     expect(isEditableElement({ tagName: 'BUTTON', isContentEditable: false } as unknown as EventTarget)).toBe(false);
     expect(isEditableElement({ tagName: 'g' } as unknown as EventTarget)).toBe(false);
     expect(isEditableElement(null)).toBe(false);
+  });
+});
+
+describe('keyboard commands for the focused floor-plan marker', () => {
+  it('turns arrows and activation keys into movement, selection or removal for the focused solid', () => {
+    expect(resolveMarkerKey({ ...baseKey, key: 'ArrowUp' }, true)).toEqual({ type: 'nudge', dx: 0, dy: -1 });
+    expect(resolveMarkerKey({ ...baseKey, key: 'ArrowDown' }, true)).toEqual({ type: 'nudge', dx: 0, dy: 1 });
+    expect(resolveMarkerKey({ ...baseKey, key: 'ArrowLeft' }, false)).toEqual({ type: 'nudge', dx: -1, dy: 0 });
+    expect(resolveMarkerKey({ ...baseKey, key: 'ArrowRight' }, false)).toEqual({ type: 'nudge', dx: 1, dy: 0 });
+    expect(resolveMarkerKey({ ...baseKey, key: 'Enter' }, true)).toEqual({ type: 'select' });
+    expect(resolveMarkerKey({ ...baseKey, key: ' ' }, true)).toEqual({ type: 'select' });
+    expect(resolveMarkerKey({ ...baseKey, key: 'Delete' }, true)).toEqual({ type: 'delete' });
+    expect(resolveMarkerKey({ ...baseKey, key: 'Backspace' }, false)).toEqual({ type: 'delete' });
+  });
+
+  it('leaves Escape and modified keys to the global shortcut handler', () => {
+    expect(resolveMarkerKey({ ...baseKey, key: 'Escape' }, true)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: 'r', ctrlKey: true }, true)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: 'z', metaKey: true }, true)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: 'Delete', altKey: true }, true)).toBeNull();
+  });
+
+  it('does not offer rotate for obstacles, which have no rotation', () => {
+    expect(resolveMarkerKey({ ...baseKey, key: 'r' }, true)).toEqual({ type: 'rotate' });
+    expect(resolveMarkerKey({ ...baseKey, key: 'r' }, false)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: 'R', shiftKey: true }, true)).toBeNull();
   });
 });
 
@@ -274,7 +286,8 @@ describe('door and outlet map marker selection helpers', () => {
   it('builds descriptive aria labels for entrances, fire exits, and outlet load/warning states', () => {
     expect(doorAriaLabel({ label: 'Main Entrance', kind: 'entrance' })).toBe('Main Entrance, Entrance');
     expect(doorAriaLabel({ label: 'North Fire Exit', kind: 'fire_exit' })).toBe('North Fire Exit, Fire exit');
-    expect(doorAriaLabel({ label: 'North Fire Exit', kind: 'fire_exit' }, 'error')).toBe('North Fire Exit, Fire exit (Blocked)');
+    expect(doorAriaLabel({ label: 'North Fire Exit', kind: 'fire_exit' }, 'error'))
+      .toBe('North Fire Exit, Fire exit (Modeled clearance issue)');
     expect(doorAriaLabel({ label: 'Side Door', kind: 'fire_exit' }, 'warning')).toBe('Side Door, Fire exit (Safety warning)');
 
     expect(outletAriaLabel({ label: 'Outlet A' }, { loadBand: 'green' })).toBe('Outlet A, Wall outlet (OK)');
@@ -302,7 +315,7 @@ describe('door and outlet map marker selection helpers', () => {
     const blockedAudit = auditLayout(blockedLayout);
     const northExit = blockedLayout.doors.find(d => d.id === 'north-exit')!;
     const exitIssue = blockedAudit.issues.find(i => i.targetIds.includes(northExit.id));
-    expect(doorAriaLabel(northExit, exitIssue?.severity)).toBe('North Fire Exit, Fire exit (Blocked)');
+    expect(doorAriaLabel(northExit, exitIssue?.severity)).toBe('North Fire Exit, Fire exit (Modeled clearance issue)');
   });
 
   it('accepts primary left-click/touch pointers and Enter/Space keys for marker selection', () => {

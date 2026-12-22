@@ -92,7 +92,7 @@ export function doorAriaLabel(
   severity?: AuditIssue['severity'],
 ): string {
   const kindLabel = door.kind === 'fire_exit' ? 'Fire exit' : 'Entrance';
-  if (severity === 'error') return `${door.label}, ${kindLabel} (Blocked)`;
+  if (severity === 'error') return `${door.label}, ${kindLabel} (Modeled clearance issue)`;
   if (severity === 'warning') return `${door.label}, ${kindLabel} (Safety warning)`;
   return `${door.label}, ${kindLabel}`;
 }
@@ -120,9 +120,6 @@ export function outletAriaLabel(
 }
 
 export type ShortcutCommand =
-  | { type: 'nudge'; dx: number; dy: number }
-  | { type: 'rotate' }
-  | { type: 'delete' }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'deselect' };
@@ -136,9 +133,30 @@ export interface ShortcutKeyEvent {
 }
 
 export interface ShortcutContext {
-  hasSelection: boolean;
   isEditableTarget: boolean;
   isModalOpen?: boolean;
+}
+
+export type MarkerCommand =
+  | { type: 'nudge'; dx: number; dy: number }
+  | { type: 'rotate' }
+  | { type: 'delete' }
+  | { type: 'select' };
+
+/**
+ * Resolve a key pressed while a floor-plan marker holds DOM focus.
+ */
+export function resolveMarkerKey(event: ShortcutKeyEvent, canRotate: boolean): MarkerCommand | null {
+  const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
+  if (ctrlKey || metaKey || altKey) return null;
+  const direction = arrowSteps[key];
+  if (direction) return { type: 'nudge', dx: direction[0], dy: direction[1] };
+  if (isSelectionActivationKey(key)) return { type: 'select' };
+  if ((key === 'r' || key === 'R') && !shiftKey && canRotate) {
+    return { type: 'rotate' };
+  }
+  if (key === 'Delete' || key === 'Backspace') return { type: 'delete' };
+  return null;
 }
 
 const arrowSteps: Record<string, [number, number]> = {
@@ -189,20 +207,6 @@ export function resolveShortcut(
     if (lower === 'y' && !event.shiftKey) {
       return { type: 'redo' };
     }
-    return null;
-  }
-
-  if (event.altKey || !context.hasSelection) return null;
-
-  const arrow = arrowSteps[event.key];
-  if (arrow) {
-    return { type: 'nudge', dx: arrow[0], dy: arrow[1] };
-  }
-  if (lower === 'r' && !event.shiftKey) {
-    return { type: 'rotate' };
-  }
-  if (event.key === 'Delete' || event.key === 'Backspace') {
-    return { type: 'delete' };
   }
   return null;
 }
@@ -286,7 +290,7 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
         return `Add an entrance to the venue so visitors have a 1.5 m route to ${booth.name}.`;
       }
       if (isFrontAgainstWall(layout, booth)) {
-        return `Rotate ${booth.name} (press R) so its front edge faces open floor space.`;
+        return `Rotate ${booth.name} so its front edge faces open floor space.`;
       }
       return `Open a continuous 1.5 m aisle to ${booth.name}'s front edge, or move blocking booths aside.`;
     }

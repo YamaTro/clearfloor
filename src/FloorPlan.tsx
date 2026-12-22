@@ -1,16 +1,50 @@
 import { useId } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { cellKey, doorClearZone, outletPoint } from './lib/audit';
-import type { AuditResult, Booth, Layout, Obstacle, Rect } from './lib/types';
-import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel } from './lib/ux';
+import type { AuditResult, Booth, Category, Layout, Obstacle, Rect } from './lib/types';
+import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel, resolveMarkerKey } from './lib/ux';
 
 export type Solid = Booth | Obstacle;
-export const categoryStyles = {
+const categoryStyles = {
   Food: 'food', 'Tech/Demo': 'tech', 'Stage/Loud': 'stage', 'Quiet/Sensory': 'quiet', Info: 'info',
-};
+} as const;
 
 export function solidName(solid: Solid): string {
   return 'name' in solid ? solid.name : solid.label;
+}
+
+const hatchPaths = {
+  food: 'M0 .75L.75 0',
+  tech: 'M.375 0V.75',
+  stage: 'M0 .375H.75',
+  quiet: '',
+  info: 'M0 0L.75 .75 M0 .75L.75 0',
+  obstacle: 'M0 .375H.75 M.375 0V.75',
+};
+
+function CategoryPattern({ id, style }: { id: string; style: keyof typeof hatchPaths }) {
+  return (
+    <pattern id={id} className={style} width=".75" height=".75" patternUnits="userSpaceOnUse">
+      {style === 'quiet'
+        ? <circle className="category-dot" cx=".375" cy=".375" r=".105" />
+        : <path className="category-hatch" d={hatchPaths[style]} />}
+    </pattern>
+  );
+}
+
+function categoryStyle(category: Category | 'Obstacle') {
+  return category === 'Obstacle' ? 'obstacle' : categoryStyles[category];
+}
+
+export function CategorySwatch({ category }: { category: Category | 'Obstacle' }) {
+  const id = useId();
+  const style = categoryStyle(category);
+  return (
+    <svg className={`swatch ${style}`} viewBox="0 0 1.5 1.5" preserveAspectRatio="none" aria-hidden="true">
+      <defs><CategoryPattern id={id} style={style} /></defs>
+      <rect width="1.5" height="1.5" fill={`url(#${id})`} />
+    </svg>
+  );
 }
 
 interface Props {
@@ -28,6 +62,8 @@ interface Props {
   onDragEnd?: (event: PointerEvent<SVGSVGElement>) => void;
   onDragCancel?: (event: PointerEvent<SVGSVGElement>) => void;
   onNudge?: (solid: Solid, dx: number, dy: number) => void;
+  onRotate?: (id: string) => void;
+  onDelete?: (solid: Solid) => void;
 }
 
 function labelLines(label: string, rect: Rect): string[] {
@@ -51,7 +87,11 @@ function labelLines(label: string, rect: Rect): string[] {
   return [...lines.slice(0, rows - 1), lines[rows - 1].slice(0, columns - 1) + '…'];
 }
 
-function SolidDrawing({ solid, issueSeverity }: { solid: Solid; issueSeverity?: 'error' | 'warning' }) {
+function SolidDrawing({ solid, issueSeverity, textureId }: {
+  solid: Solid;
+  issueSeverity?: 'error' | 'warning';
+  textureId?: string;
+}) {
   const { x, y, widthCells, heightCells } = solid;
   const name = solidName(solid);
   const lines = labelLines(name, solid);
@@ -67,6 +107,10 @@ function SolidDrawing({ solid, issueSeverity }: { solid: Solid; issueSeverity?: 
   return (
     <>
       <rect className="solid-shape" x={x} y={y} width={widthCells} height={heightCells} rx={0.11} />
+      {textureId && (
+        <rect className="solid-texture" x={x} y={y} width={widthCells} height={heightCells} rx={0.11}
+          fill={`url(#${textureId})`} />
+      )}
       <text className="solid-label" x={x + widthCells / 2}
         y={y + heightCells / 2 - (lines.length - 1) * 0.265} textAnchor="middle" dominantBaseline="central">
         {lines.map((line, index) => (
@@ -106,13 +150,9 @@ function reachPath(layout: Layout, reachable: Set<string>): string {
   return runs.join('');
 }
 
-const directions: Record<string, [number, number]> = {
-  ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
-};
-
 export function FloorPlan(props: Props) {
   const { layout, audit, showReach, selectedId = null, invalidPreview = null, zoomPercent = 100, svgRef, readOnly = false,
-    onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge } = props;
+    onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onRotate, onDelete } = props;
   const patternId = useId();
   const { widthCells: width, heightCells: height } = layout.room;
   const viewBoxWidth = width + 7.2;
@@ -142,17 +182,14 @@ export function FloorPlan(props: Props) {
   }).join('');
 
   function handleKey(event: KeyboardEvent<SVGGElement>, solid: Solid) {
-    if (readOnly) return;
-    const direction = directions[event.key];
-    if (direction && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      event.stopPropagation();
-      onNudge?.(solid, ...direction);
-    } else if (isSelectionActivationKey(event.key)) {
-      event.preventDefault();
-      event.stopPropagation();
-      onSelect?.(solid.id);
-    }
+    const command = resolveMarkerKey(event, 'category' in solid);
+    if (!command) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (command.type === 'nudge') onNudge?.(solid, command.dx, command.dy);
+    else if (command.type === 'select') onSelect?.(solid.id);
+    else if (command.type === 'rotate') onRotate?.(solid.id);
+    else onDelete?.(solid);
   }
 
   function handleMarkerPointerDown(event: PointerEvent<SVGGElement>, id: string) {
@@ -164,7 +201,7 @@ export function FloorPlan(props: Props) {
 
   function handleMarkerKey(event: KeyboardEvent<SVGGElement>, id: string) {
     if (readOnly) return;
-    if (isSelectionActivationKey(event.key)) {
+    if (isSelectionActivationKey(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
       onSelect?.(id);
@@ -199,6 +236,7 @@ export function FloorPlan(props: Props) {
           <pattern key={kind} id={`${patternId}-${kind}`} width=".44" height=".44"
             patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <path d="M0 0V.44" className={`door-hatch ${kind}`} />
+            {kind === 'fire_exit' && <path d="M0 .22H.44" className={`door-hatch ${kind}`} />}
           </pattern>
         ))}
         <pattern id={`${patternId}-reach-dots`} width=".6" height=".6" patternUnits="userSpaceOnUse">
@@ -215,6 +253,9 @@ export function FloorPlan(props: Props) {
           <rect width=".4" height=".4" className="error-bg" />
           <path d="M0 0V.4 M0 .2H.4" className="error-stripe" />
         </pattern>
+        {([...Object.values(categoryStyles), 'obstacle'] as const).map(style => (
+          <CategoryPattern key={style} id={`${patternId}-cat-${style}`} style={style} />
+        ))}
       </defs>
       <rect width={width} height={height} className="room-fill" />
       {showReach && reachD && <path d={reachD} fill={`url(#${patternId}-reach-dots)`} />}
@@ -259,24 +300,29 @@ export function FloorPlan(props: Props) {
         );
       })}
       {solids.map(solid => {
-        const severity = 'category' in solid ? issueSeverityByTarget.get(solid.id) : undefined;
+        const isBooth = 'category' in solid;
+        const category = isBooth ? solid.category : 'Obstacle';
+        const style = categoryStyle(category);
+        const severity = issueSeverityByTarget.get(solid.id);
+        const name = `${solidName(solid)}, ${category}`;
         const label = severity
-          ? `${solidName(solid)} (${severity === 'error' ? 'Safety error' : 'Safety warning'})`
-          : solidName(solid);
+          ? `${name} (Modeled ${severity})`
+          : name;
         return (
           <g key={solid.id}
-            className={`solid ${'category' in solid ? categoryStyles[solid.category] : 'obstacle'}${selectedId === solid.id ? ' selected' : ''}`}
+            className={`solid ${style}${selectedId === solid.id ? ' selected' : ''}`}
             role={readOnly ? undefined : 'button'}
             tabIndex={readOnly ? undefined : 0}
             aria-label={readOnly ? undefined : label}
             aria-pressed={readOnly ? undefined : selectedId === solid.id}
+            aria-keyshortcuts={readOnly ? undefined : `ArrowUp ArrowDown ArrowLeft ArrowRight Delete Backspace${isBooth ? ' R' : ''}`}
             onPointerDown={readOnly ? undefined : event => onDragStart?.(event, solid)}
             onKeyDown={readOnly ? undefined : event => handleKey(event, solid)}
             onClick={readOnly ? undefined : event => {
               if (event.detail === 0) onSelect?.(solid.id);
             }}>
             <title>{label}</title>
-            <SolidDrawing solid={solid} issueSeverity={severity} />
+            <SolidDrawing solid={solid} issueSeverity={severity} textureId={`${patternId}-cat-${style}`} />
           </g>
         );
       })}
