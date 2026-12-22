@@ -14,7 +14,7 @@ When a club lays out a school fair, it can check where tables narrow a wheelchai
 
 ClearFloor represents a room on a **0.5 m × 0.5 m interactive SVG grid** and reruns **six modeled checks** as the layout changes, including valid drag previews, rotations, and appliance reassignments. GitHub Pages serves the static app. Editing and auditing run in the browser without an account, a backend, or third-party runtime requests.
 
-Organizers can capture a layout snapshot in a share link, export or import JSON, or print an A4 Setup Packet with a floor plan and room dimensions, audit findings, a booth directory, and an outlet load table. The link includes the layout names and outlet assignments and can be opened by anyone who has it. Send a new snapshot after editing.
+Organizers can capture a layout snapshot in a share link, export or import JSON, or print an A4 Setup Packet with a floor plan and room dimensions, audit findings, a booth directory, and an outlet load table. The link includes the layout names and outlet assignments and can be opened by anyone who has it. Send a new snapshot after editing. A payload that is not the canonical base64url form of its bytes is rejected, so one layout has exactly one valid link, and a payload that fails layout validation is refused rather than restored.
 
 ## Features Mapped to the Six Safety Audits
 
@@ -27,7 +27,7 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 | **Per-booth & per-outlet** reassignment dropdowns | **5. Cord Walkway Crossings (`CORD_CROSSING`)** | Traces a straight segment from each assigned appliance's booth center to its wall outlet midpoint. Segment clipping flags one warning per appliance when the cord crosses the interior of any cell covered by the reach mask. |
 | **Booth category tags** (`Stage/Loud`, `Quiet/Sensory`, `Food`, `Tech/Demo`, `Info`) | **6. Acoustic Separation (`ACOUSTIC_CONFLICT`)** | Measures the shortest edge-to-edge Euclidean distance for each `Stage/Loud` and `Quiet/Sensory` pair. Pairs closer than **4.0 m** trigger a warning. |
 
-- The in-app **How the audits work** dialog explains the grid and all six checks.
+- The in-app **How the audits work** dialog explains the grid and all six checks. Selecting a finding opens the affected item in the Inspector and shows a plain-English fix hint; the aisle hint validates its proposed destination with the same placement rule the editor uses, so it never promises a move the editor would reject.
 - Add or drag booths and obstacles, rotate booths, and inspect doors and outlets from presets or schema-validated JSON. JSON also supports custom dimensions, appliance wattages, and per-outlet ratings.
 - Arrow keys move booths and obstacles by 0.5 m, `Delete` or `Backspace` removes them, and `R` rotates a selected booth by 90°. Use Enter or Space to select doors and outlets. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
 - The map uses dotted reach shading and hatched issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
@@ -60,9 +60,9 @@ ClearFloor is a static React 19, TypeScript, and Vite single-page app. React and
   - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`). The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
   - `state.ts` — schema validation (`validateLayout`), UTF-8 JSON as base64url with up to 32,768 encoded characters after `#l=`, JSON export/import, placement/rotation/room-resize guards, and an immutable history reducer with a 50-snapshot undo limit.
   - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
-  - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, and plain-English fix hints.
+  - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, dialog Tab wrapping, and plain-English fix hints.
 - **`src/FloorPlan.tsx`** renders the SVG grid, overlay, hatched zones, booths, obstacles, doors, and outlets. Entities are selectable by pointer or keyboard in the editor, and the A4 packet uses the same renderer in read-only mode.
-- **`src/App.tsx` and `src/styles.css`** provide the editor, zoom and scroll panning, Inspector, Safety Scoreboard, audit guide dialog, share restoration at startup and on `hashchange`, and A4 print formatting. If the clipboard is unavailable, the app displays the link for manual copying. For larger layouts, export a JSON file.
+- **`src/App.tsx` and `src/styles.css`** provide the editor, zoom and scroll panning, Inspector, Safety Scoreboard, audit guide dialog, share restoration at startup and on `hashchange`, and A4 print formatting. Both dialogs wrap Tab and Shift+Tab at their edges, and the editor is marked `inert` while a dialog is open. If the clipboard is unavailable, the app displays the link for manual copying. For larger layouts, export a JSON file.
 
 The model uses axis-aligned rectangles, a fixed wheelchair footprint, straight cord paths, and distance as a proxy for acoustic separation. **0 modeled issues** describes the findings for the entered layout. An omitted exit has no zone to check. The outlet rule evaluates each outlet separately and adds a finding only above modeled capacity, so an amber load can appear alongside zero findings. Review actual clearances, exit routes, cord routes, shared circuits, outlet capacity, and sound conditions with venue staff before setup.
 
@@ -78,7 +78,7 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs 81 Vitest cases across four files in a single worker. It covers all six audit rules, presets, serialization, edge cases, the engine benchmark, UX helpers, and rendered audit results.
+- `npm test` runs 102 Vitest cases across four files in a single worker (`src/App.test.tsx` 13, `src/lib/audit.test.ts` 39, `src/lib/state.test.ts` 30, `src/lib/ux.test.ts` 20). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period
