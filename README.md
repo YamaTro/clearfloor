@@ -1,6 +1,6 @@
 # ClearFloor
 
-**A browser-only event floor-plan safety planner for student councils, school clubs, and local community groups.**
+**A browser-based floor plan editor with modeled safety and access checks for student councils, school clubs, and local community groups.**
 
 [Try ClearFloor Live](https://yamatro.github.io/clearfloor/) · [Source Code](https://github.com/YamaTro/clearfloor) · [Demo Video (2:22)](https://youtu.be/dwUAxYFKMPU)
 
@@ -14,7 +14,7 @@ When a club lays out a school fair, it can check where tables narrow a wheelchai
 
 ClearFloor represents a room on a **0.5 m × 0.5 m interactive SVG grid** and reruns **six modeled checks** as the layout changes, including valid drag previews, rotations, and appliance reassignments. GitHub Pages serves the static app. Editing and auditing run in the browser without an account, a backend, or third-party runtime requests.
 
-When a layout is ready, organizers can copy a share link, export or import JSON, or print an A4 Setup Packet with a floor plan and room dimensions, an audit checklist, a booth directory, and an outlet load table.
+Organizers can capture a layout snapshot in a share link, export or import JSON, or print an A4 Setup Packet with a floor plan and room dimensions, audit findings, a booth directory, and an outlet load table. The link includes the layout names and outlet assignments and can be opened by anyone who has it. Send a new snapshot after editing.
 
 ## Features Mapped to the Six Safety Audits
 
@@ -49,7 +49,7 @@ Two edits clear all three modeled findings.
 1. **Widen the aisle (3 → 1 modeled issues).** Toggle **Wheelchair Overlay** to see where reach stops at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east or select it and press `→` twice. The aisle widens to 1.5 m, reach extends to Robotics Club's front, and both findings clear.
 2. **Reassign the kettle (1 → 0 modeled issues).** Select **Hot Tea & Cocoa**, **Outlet B**, or the **Breaker overloaded** issue in the Safety Scoreboard. Reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C reaches 1,200 W (80.0%, the top of the green band). The header, Scoreboard, and print packet report **0 modeled issues**.
 
-The demo shows an earlier build. The current app reports modeled issues, and the timing figure in the video refers to the single-preset engine benchmark below.
+The demo shows an earlier build. Its closing audit badge corresponds to **0 modeled issues** in the current app. The 80% figure is the top of the modeled outlet load’s green band, and the timing figure refers to the single-preset engine benchmark below.
 
 ## Architecture
 
@@ -64,7 +64,7 @@ ClearFloor is a static React 19, TypeScript, and Vite single-page app. React and
 - **`src/FloorPlan.tsx`** renders the SVG grid, overlay, hatched zones, booths, obstacles, doors, and outlets. Entities are selectable by pointer or keyboard in the editor, and the A4 packet uses the same renderer in read-only mode.
 - **`src/App.tsx` and `src/styles.css`** provide the editor, zoom and scroll panning, Inspector, Safety Scoreboard, audit guide dialog, share restoration at startup and on `hashchange`, and A4 print formatting. If the clipboard is unavailable, the app displays the link for manual copying. For larger layouts, export a JSON file.
 
-The model uses axis-aligned rectangles, a fixed wheelchair footprint, straight cord paths, and distance as a proxy for acoustic separation. Confirm actual clearances, cord routes, shared circuits, and outlet capacity with venue staff. An amber load band can appear alongside zero modeled issues because the outlet rule adds a finding only above modeled capacity.
+The model uses axis-aligned rectangles, a fixed wheelchair footprint, straight cord paths, and distance as a proxy for acoustic separation. **0 modeled issues** describes the findings for the entered layout. An omitted exit has no zone to check. The outlet rule evaluates each outlet separately and adds a finding only above modeled capacity, so an amber load can appear alongside zero findings. Review actual clearances, exit routes, cord routes, shared circuits, outlet capacity, and sound conditions with venue staff before setup.
 
 ## Run Locally
 
