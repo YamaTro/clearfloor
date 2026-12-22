@@ -32,7 +32,7 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 - Tab to a floor plan marker and press Enter or Space to select it. With a booth or obstacle focused, arrow keys move it by 0.5 m and `Delete` or `Backspace` removes it. `R` rotates a focused booth by 90°. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
 - The map uses patterns for booth categories, door zones, modeled reach, and issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
 - Copy a share link or use schema v1 JSON export and import. The A4 Setup Packet Preview opens the browser print dialog through **Print / Save PDF**.
-- Zoom buttons step through 100%, 150%, 200%, and 300%. Scroll the enlarged map to pan, or Tab to the map’s scroll area and use arrow keys. Chromium touch emulation covered the overlay toggle, zoom, outlet selection, and a booth drag in separate browser checks.
+- Zoom buttons step through 100%, 150%, 200%, and 300%. Scroll the enlarged map to pan, or Tab to the map’s scroll area and use arrow keys. Chromium checks on December 20 and 21, 2026, against an earlier build, covered the overlay toggle, zoom, outlet selection, and a booth drag, with touch emulation at 390 × 844 in the mobile runs.
 
 ## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
 
