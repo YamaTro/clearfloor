@@ -165,7 +165,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   grid-template-columns: minmax(0, 1fr) minmax(305px, 355px);
   align-items: start;
   gap: 1.12rem;
-  padding-block: 1.12rem 2rem;
+  padding-block: 1.12rem 1.12rem;
 }
 .plan-panel, .panel { border: 1px solid var(--line); border-radius: 9px; background: var(--paper); min-width: 0; }
 .plan-panel { overflow: hidden; }
@@ -479,6 +479,13 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 }
 .severity-tag.error { background: #fbe1e7; color: #8c1e34; border: 1px solid #e4b1bd; }
 .severity-tag.warning { background: #fbead3; color: #7a4208; border: 1px solid #e3be8d; }
+.issue-action-cue {
+  font-size: .68rem;
+  font-weight: 700;
+  color: #0f6355;
+  white-space: nowrap;
+}
+.scoreboard-hint { margin: -.2rem 0 .55rem; }
 .issue-message { display: block; color: #36525a; font-weight: 450; font-size: .76rem; overflow-wrap: anywhere; }
 .issue-fix { display: block; color: #164844; font-weight: 500; font-size: .75rem; overflow-wrap: anywhere; }
 .issue-fix strong { font-weight: 740; }

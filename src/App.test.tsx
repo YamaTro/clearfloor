@@ -41,7 +41,7 @@ describe('audit results', () => {
     expect(markup).toMatch(/class="print-status all-clear"[^>]*>.*?0 modeled issues<\/div>/);
     expect(markup).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
     expect(markup.match(/<p class="clear-result">No issues found in modeled checks\.<\/p>/g)).toHaveLength(2);
-    expect(markup).toContain('Review modeled issues and fix hints in the Safety Scoreboard');
+    expect(markup).toContain('select an issue in the Safety Scoreboard to open the item it names');
     expect(markup).not.toContain('100% Safe &amp; Accessible');
   });
 
@@ -74,6 +74,70 @@ describe('audit results', () => {
     expect(markup).toContain('median and 95th-percentile audit times below 10 ms');
     expect(markup).toContain('Browser drag and rendering times are outside the benchmark’s scope.');
     expect(markup).toContain('Confirm actual capacity and shared circuits with venue staff.');
+  });
+});
+
+describe('cold-open orientation', () => {
+  it('says what the tool checks and names the preset that is already open', () => {
+    const markup = renderApp();
+
+    expect(markup).toContain('<h1>ClearFloor</h1><p>Modeled wheelchair, fire-exit and outlet checks</p>');
+    expect(markup).toContain('<span>Venue preset</span>');
+    expect(markup).toContain('<option value="A" selected="">Gym Fair (3 Issues Demo)</option>');
+    expect(markup).toContain('<h2 id="plan-heading" tabindex="-1">Gym Fair (3 Issues Demo)</h2>');
+    expect(markup).toMatch(/class="audit-badge has-issues"[^>]*>.*?3 modeled issues<\/span>/);
+  });
+
+  it('puts the floor plan and the findings ahead of the quick start panel', () => {
+    const markup = renderApp();
+
+    expect(markup.indexOf('<main class="workspace">')).toBeLessThan(markup.indexOf('<section class="intro-panel"'));
+    expect(markup.indexOf('<h2 id="scoreboard-heading">Safety Scoreboard</h2>'))
+      .toBeLessThan(markup.indexOf('<section class="intro-panel"'));
+    expect(markup).toContain('<h2 id="intro-heading" tabindex="-1">Quick start</h2>');
+    expect(markup).toContain('title="Show the 3-step quick start"');
+  });
+
+  it('tells the judge how to act on a finding', () => {
+    const [editor, packet] = renderApp().split('<section class="print-packet"');
+
+    expect(editor).toContain(
+      '<p class="muted scoreboard-hint">Select an issue to highlight it on the plan and open the item it names in the Inspector.</p>');
+    expect(editor).toContain('<button type="button" class="issue-entry" title="Select this item on the plan"');
+    expect(editor.match(/<span class="issue-action-cue">Select in plan<\/span>/g)).toHaveLength(3);
+    expect(packet).not.toContain('Select in plan');
+    expect(packet).not.toContain('scoreboard-hint');
+  });
+
+  it('points the judge at the share and print controls and the overlay toggle', () => {
+    const markup = renderApp();
+
+    expect(markup).toContain('then use Copy Share Link or Print Packet');
+    expect(markup).toContain('Turn on Wheelchair Overlay to see the modeled route');
+    expect(markup).toContain('title="Copy a link that restores this layout"');
+    expect(markup).toContain('title="Preview the A4 setup packet, then print or save it as a PDF"');
+    expect(markup).toContain('title="Save this layout as a JSON file"');
+    expect(markup).toContain('title="Open a layout from a JSON file"');
+  });
+
+  it('keeps the first-load quick start copy free of vague or conflicting wording', () => {
+    const markup = renderApp();
+
+    expect(markup).toContain('<strong>Start from a preset</strong>');
+    expect(markup).toContain('Gym Fair (3 Issues Demo) is already open.');
+    expect(markup).toContain('<strong>Watch the audit update</strong>');
+    expect(markup).not.toContain('3 live issues');
+    expect(markup).not.toContain('Watch the live audit');
+    expect(markup).not.toContain('How ClearFloor works');
+  });
+
+  it('tells a judge with an empty venue what to do next', () => {
+    const markup = renderApp(encodeLayoutToHash(presetC()));
+
+    expect(markup).toContain(
+      '<p class="plan-empty-state">No booths in this venue yet. Click <strong>Add Booth</strong> above to place your first booth, or choose a preset from the top menu.</p>');
+    expect(markup).toContain('<h2 id="plan-heading" tabindex="-1">Blank Venue</h2>');
+    expect(markup).not.toContain('scoreboard-hint');
   });
 });
 

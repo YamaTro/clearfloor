@@ -132,6 +132,7 @@ function IssueList({ layout, issues, onSelect }: {
               </span>
               <span className="issue-heading-text">{issue.title}</span>
               <span className={`severity-tag ${issue.severity}`}>{severityLabel(issue.severity)}</span>
+              {onSelect && <span className="issue-action-cue">Select in plan</span>}
             </span>
             <span className="issue-message">{issue.message}</span>
             <span className="issue-fix"><strong>Fix:</strong> {hint}</span>
@@ -140,7 +141,8 @@ function IssueList({ layout, issues, onSelect }: {
         return (
           <li key={issue.id}>
             {onSelect
-              ? <button type="button" className="issue-entry" onClick={() => onSelect(issue)}>{details}</button>
+              ? <button type="button" className="issue-entry" title="Select this item on the plan"
+                onClick={() => onSelect(issue)}>{details}</button>
               : <div className="issue-entry static-entry">{details}</div>}
           </li>
         );
@@ -168,6 +170,11 @@ function Scoreboard({ layout, audit, summary, onIssue, onOpenAuditGuide }: {
           </button>
         </div>
       </div>
+      {audit.issues.length > 0 && (
+        <p className="muted scoreboard-hint">
+          Select an issue to highlight it on the plan and open the item it names in the Inspector.
+        </p>
+      )}
       <IssueList layout={layout} issues={audit.issues} onSelect={onIssue} />
       <h3>Outlet Loads ({layout.room.voltage} V)</h3>
       {audit.outletLoads.length === 0 && <p className="muted">No wall outlets in this venue.</p>}
@@ -505,6 +512,7 @@ export default function App() {
   const [zoom, setZoom] = useState<ZoomLevel>(defaultZoomLevel);
   const [showReach, setShowReach] = useState(false);
   const [showIntro, setShowIntro] = useState(initialShowIntro);
+  const [introFocusToken, setIntroFocusToken] = useState(0);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [auditGuideOpen, setAuditGuideOpen] = useState(false);
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
@@ -513,6 +521,7 @@ export default function App() {
   const planHeadingRef = useRef<HTMLHeadingElement>(null);
   const inspectorHeadingRef = useRef<HTMLHeadingElement>(null);
   const introToggleRef = useRef<HTMLButtonElement>(null);
+  const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingScrollCenterRef = useRef<{ rx: number; ry: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const printButtonRef = useRef<HTMLButtonElement>(null);
@@ -793,12 +802,15 @@ export default function App() {
     planHeadingRef.current?.focus();
   }
 
-  function toggleIntro() {
-    setShowIntro(current => {
-      const next = !current;
-      persistIntroDismissed(!next);
-      return next;
-    });
+  /**
+   * The quick start panel sits below the workspace so the plan and the findings are
+   * the first thing on screen. This button reveals it and moves the view there; the
+   * panel's own Dismiss button is what closes it again.
+   */
+  function showQuickStart() {
+    setShowIntro(true);
+    persistIntroDismissed(false);
+    setIntroFocusToken(token => token + 1);
   }
 
   function openAuditGuide(opener: HTMLButtonElement) {
@@ -887,6 +899,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (introFocusToken > 0) introHeadingRef.current?.focus();
+  }, [introFocusToken]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => shortcutHandlerRef.current(event);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -901,7 +917,7 @@ export default function App() {
               <span className="brand-symbol" aria-hidden="true"><i /><i /><i /></span>
               <div>
                 <h1>ClearFloor</h1>
-                <p>Event Floor Planner with Modeled Checks</p>
+                <p>Modeled wheelchair, fire-exit and outlet checks</p>
               </div>
             </div>
             <label className="preset-control">
@@ -929,54 +945,24 @@ export default function App() {
                 onClick={() => setShowReach(current => !current)}><span className="toggle-dot" />Wheelchair Overlay</button>
             </div>
             <div className="tool-group">
-              <button type="button" onClick={() => void copyShareLink()}>Copy Share Link</button>
-              <button type="button" onClick={exportJson}>Export JSON</button>
-              <button type="button" onClick={() => fileInput.current?.click()}>Import JSON</button>
+              <button type="button" title="Copy a link that restores this layout"
+                onClick={() => void copyShareLink()}>Copy Share Link</button>
+              <button type="button" title="Save this layout as a JSON file"
+                onClick={exportJson}>Export JSON</button>
+              <button type="button" title="Open a layout from a JSON file"
+                onClick={() => fileInput.current?.click()}>Import JSON</button>
               <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => void importJson(event)} />
-              <button ref={printButtonRef} type="button" aria-haspopup="dialog" onClick={openPrintPreview}>Print Packet</button>
-              <button type="button" ref={introToggleRef} aria-expanded={showIntro}
-                onClick={toggleIntro}>Quick start</button>
+              <button ref={printButtonRef} type="button" aria-haspopup="dialog"
+                title="Preview the A4 setup packet, then print or save it as a PDF"
+                onClick={openPrintPreview}>Print Packet</button>
+              <button type="button" ref={introToggleRef} title="Show the 3-step quick start"
+                onClick={showQuickStart}>Quick start</button>
               <button type="button" aria-haspopup="dialog" onClick={event => openAuditGuide(event.currentTarget)}>
                 How the audits work
               </button>
             </div>
           </div>
         </div>
-
-        {showIntro && (
-          <section className="intro-panel" aria-labelledby="intro-heading">
-            <div className="intro-top">
-              <div>
-                <h2 id="intro-heading">How ClearFloor works</h2>
-                <p className="muted">Plan an event layout and review modeled access routes, fire-exit clearance, and outlet loads.</p>
-              </div>
-              <button type="button" onClick={dismissIntro}>Dismiss</button>
-            </div>
-            <ol className="intro-steps">
-              <li>
-                <span className="step-num" aria-hidden="true">1</span>
-                <div>
-                  <strong>Pick a preset</strong>
-                  <p>Explore the Gym Fair demo (3 live issues), Community Market Hall, or start from a Blank Venue.</p>
-                </div>
-              </li>
-              <li>
-                <span className="step-num" aria-hidden="true">2</span>
-                <div>
-                  <strong>Drag &amp; arrange booths</strong>
-                  <p>Drag booths on the 0.5 m grid (or nudge with arrow keys) and assign wall outlets in the Inspector.</p>
-                </div>
-              </li>
-              <li>
-                <span className="step-num" aria-hidden="true">3</span>
-                <div>
-                  <strong>Watch the live audit</strong>
-                  <p>Review modeled issues and fix hints in the Safety Scoreboard, then share or print your layout.</p>
-                </div>
-              </li>
-            </ol>
-          </section>
-        )}
 
         <div className="visually-hidden" role="status">{!banner?.warning && banner?.message}</div>
         <div className="visually-hidden" role="alert">{banner?.warning && banner.message}</div>
@@ -1253,6 +1239,41 @@ export default function App() {
             <Scoreboard layout={layout} audit={audit} summary={summary} onIssue={selectIssue} onOpenAuditGuide={openAuditGuide} />
           </aside>
         </main>
+
+        {showIntro && (
+          <section className="intro-panel" aria-labelledby="intro-heading">
+            <div className="intro-top">
+              <div>
+                <h2 id="intro-heading" ref={introHeadingRef} tabIndex={-1}>Quick start</h2>
+                <p className="muted">Plan an event layout and review modeled access routes, fire-exit clearance, and outlet loads.</p>
+              </div>
+              <button type="button" onClick={dismissIntro}>Dismiss</button>
+            </div>
+            <ol className="intro-steps">
+              <li>
+                <span className="step-num" aria-hidden="true">1</span>
+                <div>
+                  <strong>Start from a preset</strong>
+                  <p>Gym Fair (3 Issues Demo) is already open. Community Market Hall shows the loud/quiet check; Blank Venue starts empty.</p>
+                </div>
+              </li>
+              <li>
+                <span className="step-num" aria-hidden="true">2</span>
+                <div>
+                  <strong>Drag &amp; arrange booths</strong>
+                  <p>Drag booths on the 0.5 m grid (or nudge with arrow keys) and assign wall outlets in the Inspector.</p>
+                </div>
+              </li>
+              <li>
+                <span className="step-num" aria-hidden="true">3</span>
+                <div>
+                  <strong>Watch the audit update</strong>
+                  <p>Turn on Wheelchair Overlay to see the modeled route, select an issue in the Safety Scoreboard to open the item it names, then use Copy Share Link or Print Packet.</p>
+                </div>
+              </li>
+            </ol>
+          </section>
+        )}
       </div>
       <AuditGuideModal open={auditGuideOpen} onClose={closeAuditGuide} />
       <PrintPacket
