@@ -71,6 +71,15 @@ export function doorClearZone(room: Room, door: Door): Rect {
   }
 }
 
+/**
+ * Whether a fire-exit clear zone is wide enough to hold the modeled 1.5 m wheelchair footprint.
+ * A zone that is too narrow can never hold one, whatever the layout around it.
+ */
+export function exitZoneFitsFootprint(room: Room, door: Door): boolean {
+  const zone = doorClearZone(room, door);
+  return zone.widthCells >= clearance && zone.heightCells >= clearance;
+}
+
 export function outletPoint(room: Room, outlet: Outlet): Cell {
   const offset = outlet.offsetCells + 0.5;
   switch (outlet.wall) {
@@ -316,9 +325,17 @@ export function auditLayout(layout: Layout): AuditResult {
     const zone = doorClearZone(room, door);
     const cells = rectCells(zone);
     const occupied = cells.some(cell => !isOpen(cell.x, cell.y));
-    if (occupied || !zoneReached(zone)) {
-      const reason = occupied ? 'has a solid in its clear zone' : 'has no reachable wheelchair footprint in its clear zone';
-      addIssue('EXIT_BLOCKED', 'error', 'Fire exit is blocked', `${door.label} ${reason}.`, [door.id], cells);
+    // A clear zone narrower than the modeled 1.5 m footprint can never hold one, so that exit is
+    // reported as too narrow instead of as blocked or unreachable.
+    const tooNarrow = !exitZoneFitsFootprint(room, door);
+    if (occupied || tooNarrow || !zoneReached(zone)) {
+      const reason = occupied
+        ? 'has a solid in its clear zone'
+        : tooNarrow
+          ? `is ${(door.widthCells * room.cellSizeMeters).toFixed(1)} m wide, so no 1.5 m wheelchair footprint fits its clear zone`
+          : 'has no reachable wheelchair footprint in its clear zone';
+      const title = tooNarrow && !occupied ? 'Fire exit is too narrow' : 'Fire exit is blocked';
+      addIssue('EXIT_BLOCKED', 'error', title, `${door.label} ${reason}.`, [door.id], cells);
     }
   }
 

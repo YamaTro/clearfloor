@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { auditLayout, canPlace, cellKey, formatLoadPercent, isReachable, loadBand, reachableCellCount, rectsOverlap } from './audit';
+import { auditLayout, canPlace, cellKey, doorClearZone, formatLoadPercent, isReachable, loadBand, outletPoint,
+  reachableCellCount, rectsOverlap } from './audit';
 import { presetA, presetB, presetC } from './presets';
-import type { AuditIssue, Layout } from './types';
+import type { AuditIssue, Door, Layout, Outlet, Room, Wall } from './types';
 
 function aisle(gap: number): Layout {
   return {
@@ -409,7 +410,50 @@ describe('acoustic proximity and venue presets', () => {
   });
 });
 
+describe('modeled wall geometry', () => {
+  const room: Room = { widthCells: 20, heightCells: 16, cellSizeMeters: 0.5, voltage: 100, defaultBreakerAmps: 15 };
+  const door = (wall: Wall, offsetCells: number, widthCells: number): Door =>
+    ({ id: 'd', label: 'Door', kind: 'fire_exit', wall, offsetCells, widthCells });
+  const outlet = (wall: Wall, offsetCells: number): Outlet =>
+    ({ id: 'o', label: 'Outlet', wall, offsetCells, breakerAmps: null });
+
+  it('reserves a three-cell clear zone inside every wall, never deeper than the room', () => {
+    expect(doorClearZone(room, door('N', 2, 5))).toEqual({ x: 2, y: 0, widthCells: 5, heightCells: 3 });
+    expect(doorClearZone(room, door('S', 2, 5))).toEqual({ x: 2, y: 13, widthCells: 5, heightCells: 3 });
+    expect(doorClearZone(room, door('E', 2, 5))).toEqual({ x: 17, y: 2, widthCells: 3, heightCells: 5 });
+    expect(doorClearZone(room, door('W', 2, 5))).toEqual({ x: 0, y: 2, widthCells: 3, heightCells: 5 });
+
+    // A room shallower than the footprint keeps a clear zone that fits inside the room.
+    const flat: Room = { ...room, heightCells: 2 };
+    expect(doorClearZone(flat, door('N', 2, 3))).toEqual({ x: 2, y: 0, widthCells: 3, heightCells: 2 });
+  });
+
+  it('places the outlet point on the wall the outlet sits on', () => {
+    expect(outletPoint(room, outlet('N', 2))).toEqual({ x: 2.5, y: 0 });
+    expect(outletPoint(room, outlet('S', 2))).toEqual({ x: 2.5, y: 16 });
+    expect(outletPoint(room, outlet('E', 2))).toEqual({ x: 20, y: 2.5 });
+    expect(outletPoint(room, outlet('W', 2))).toEqual({ x: 0, y: 2.5 });
+  });
+});
+
 describe('placement constraints', () => {
+  it('keeps a placed solid on the grid and inside the room', () => {
+    const layout = presetC(); // 30 x 20 cells, no solids
+    const inside = { x: 26, y: 16, widthCells: 3, heightCells: 3 };
+    expect(canPlace(layout, inside)).toBe(true);
+    // Flush with the right and bottom walls is still inside the room.
+    expect(canPlace(layout, { ...inside, x: 27 })).toBe(true);
+    expect(canPlace(layout, { ...inside, y: 17 })).toBe(true);
+    // Hanging over the right or bottom wall is refused.
+    expect(canPlace(layout, { ...inside, x: 28 })).toBe(false);
+    expect(canPlace(layout, { ...inside, y: 18 })).toBe(false);
+    // Half a cell is not a cell.
+    expect(canPlace(layout, { ...inside, x: 26.5 })).toBe(false);
+    expect(canPlace(layout, { ...inside, widthCells: 2.5 })).toBe(false);
+    // A rectangle with no height occupies nothing.
+    expect(canPlace(layout, { ...inside, heightCells: 0 })).toBe(false);
+  });
+
   it('detects overlap and allows edge contact, self-exclusion and empty space', () => {
     const layout = presetA();
     const [robotics] = layout.booths;
