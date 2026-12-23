@@ -5,10 +5,37 @@ import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, del
   deleteOutlet, editorLayout, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer,
   importLayoutFile, importLayoutFromJson,
   isValidBreakerAmps, maxApplianceWatts, maxBreakerAmps, maxHashPayloadLength, maxImportFileBytes, maxImportedAppliances,
-  maxImportedBooths, maxImportedDoors, maxImportedLabelLength, maxImportedObstacles, maxImportedOutlets,
+  maxImportedBooths, maxImportedDoors, maxImportedIdLength, maxImportedLabelLength, maxImportedObstacles, maxImportedOutlets,
+  maxImportedPresetIdLength, maxImportedTitleLength,
   maxRoomHeightCells, maxRoomWidthCells,
   minBreakerAmps, minRoomHeightCells, minRoomSize, minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom,
   resizeSolid, rotateBoothInLayout, validateLayout } from './state';
+import type { Layout } from './types';
+
+/**
+ * Grow a layout with padded booths until its JSON is exactly the requested number of bytes.
+ * The share-link limit is measured in bytes, and the venue title is now bounded, so the
+ * payload is padded with item names instead of with an unbounded title.
+ */
+function layoutWithByteLength(layout: Layout, targetBytes: number): Layout {
+  const byteLength = (value: Layout) => new TextEncoder().encode(JSON.stringify(value)).length;
+  for (let count = 0; count < 500; count++) {
+    const padded: Layout = { ...layout, booths: [...layout.booths] };
+    for (let index = 0; index < count; index++) {
+      padded.booths.push({
+        id: 'pad-' + index, name: '', category: 'Info',
+        x: index % 30, y: Math.floor(index / 30), widthCells: 1, heightCells: 1, rotationDeg: 0,
+      });
+    }
+    // The last booth's name is the tuning knob: every ASCII character is one byte.
+    const nameLength = targetBytes - byteLength(padded);
+    if (nameLength >= 1 && nameLength <= maxImportedLabelLength) {
+      padded.booths[padded.booths.length - 1].name = 'a'.repeat(nameLength);
+      return padded;
+    }
+  }
+  throw new Error('could not build a layout of ' + targetBytes + ' bytes');
+}
 
 describe('layout state', () => {
   it('TC-10 round-trips a complete layout with UTF-8 text', () => {
@@ -23,10 +50,11 @@ describe('layout state', () => {
   });
 
   it('accepts a valid share URL at the fragment limit and rejects the next byte', () => {
-    const layout = { ...presetC(), title: '祭り #2 & Makers 🛠️' };
-    const bytes = new TextEncoder().encode(JSON.stringify(layout)).length;
-    // Three UTF-8 bytes fit into four base64url characters at this boundary.
-    layout.title += 'a'.repeat((maxHashPayloadLength * 3) / 4 - bytes);
+    const layout = layoutWithByteLength(
+      { ...presetC(), title: '祭り #2 & Makers 🛠️' },
+      // Three UTF-8 bytes fit into four base64url characters at this boundary.
+      (maxHashPayloadLength * 3) / 4,
+    );
     const url = new URL('https://example.test/clearfloor/?view=plan#previous');
     url.hash = encodeLayoutToHash(layout);
 
@@ -613,6 +641,65 @@ describe('imported layout resource bounds', () => {
     const broken = await importLayoutFile(new File(['{not json'], 'broken.json', { type: 'application/json' }));
     expect(broken.ok).toBe(false);
     if (!broken.ok) expect(broken.error).toContain('valid ClearFloor layout');
+  });
+});
+
+describe('imported string bounds', () => {
+  /** Every string that reaches the app from an imported layout. */
+  function everyString(value: unknown): string[] {
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(everyString);
+    if (value && typeof value === 'object') return Object.values(value).flatMap(everyString);
+    return [];
+  }
+
+  it('rejects an imported venue title that is empty or longer than the import limit', () => {
+    const layout = presetA();
+
+    expect(validateLayout({ ...layout, title: '' })).toBeNull();
+    expect(validateLayout({ ...layout, title: 'T'.repeat(maxImportedTitleLength) })).not.toBeNull();
+    expect(validateLayout({ ...layout, title: 'T'.repeat(maxImportedTitleLength + 1) })).toBeNull();
+
+    const overlong = { ...layout, title: 'T'.repeat(maxImportedTitleLength + 1) };
+    expect(importLayoutFromJson(JSON.stringify(overlong))).toBeNull();
+    expect(decodeLayoutFromHash(encodeLayoutToHash(overlong))).toBeNull();
+  });
+
+  it('rejects an imported preset id that is empty or longer than the import limit', () => {
+    const layout = presetA();
+
+    expect(validateLayout({ ...layout, presetId: '' })).toBeNull();
+    expect(validateLayout({ ...layout, presetId: 'P'.repeat(maxImportedPresetIdLength) })).not.toBeNull();
+    expect(validateLayout({ ...layout, presetId: 'P'.repeat(maxImportedPresetIdLength + 1) })).toBeNull();
+  });
+
+  it('rejects an imported item id that is longer than the import limit', () => {
+    const layout = presetA();
+    const longId = 'i'.repeat(maxImportedIdLength + 1);
+
+    // An obstacle id is referenced by nothing, so only the id limit can reject this layout.
+    expect(validateLayout({ ...layout, obstacles: [{ ...layout.obstacles[0], id: longId }] })).toBeNull();
+    expect(validateLayout({
+      ...layout,
+      obstacles: [{ ...layout.obstacles[0], id: 'i'.repeat(maxImportedIdLength) }],
+    })).not.toBeNull();
+
+    // A booth id is referenced by its appliances, so both are renamed together.
+    const renamed = {
+      ...layout,
+      booths: layout.booths.map(booth => ({ ...booth, id: booth.id + longId })),
+      appliances: layout.appliances.map(appliance => ({ ...appliance, boothId: appliance.boothId + longId })),
+    };
+    expect(validateLayout(renamed)).toBeNull();
+  });
+
+  it('keeps every string in an accepted layout short enough to draw', () => {
+    const accepted = validateLayout(presetA())!;
+    const strings = everyString(accepted);
+    expect(strings.length).toBeGreaterThan(20);
+    for (const value of strings) {
+      expect(value.length).toBeLessThanOrEqual(maxImportedLabelLength);
+    }
   });
 });
 

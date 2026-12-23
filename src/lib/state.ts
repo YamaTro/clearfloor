@@ -23,6 +23,14 @@ export const maxImportedAppliances = 2000;
 // An imported name is drawn on the plan and repeated in the print packet, so it stays
 // short enough to render without building a large intermediate list of label lines.
 export const maxImportedLabelLength = 120;
+// The venue title is drawn as the plan heading and again as the print packet title, so it
+// is held to the same length as an imported item name.
+export const maxImportedTitleLength = 120;
+// The preset id names the venue in the header control, so it stays short too.
+export const maxImportedPresetIdLength = 64;
+// An item id is used as a React key and is embedded in every issue id that names the item,
+// so an imported id stays short.
+export const maxImportedIdLength = 64;
 // A JSON import reads the whole file into memory, so an oversized file is refused before
 // it is read.
 export const maxImportFileBytes = 2 * 1024 * 1024;
@@ -66,7 +74,20 @@ function isRect(value: Record<string, unknown>, room: Room): value is Record<str
 }
 
 function isId(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
+  return typeof value === 'string' && value.length > 0 && value.length <= maxImportedIdLength;
+}
+
+/**
+ * The venue title. It is drawn on the plan and in the print packet, so it is bounded like
+ * an imported item name, and it cannot be empty because the plan heading would be blank.
+ */
+function isTitle(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxImportedTitleLength;
+}
+
+/** The preset id, which names the venue in the header preset control. */
+function isPresetId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxImportedPresetIdLength;
 }
 
 /**
@@ -143,7 +164,7 @@ function isAppliance(value: unknown, boothIds: Set<string>, outletIds: Set<strin
 export function validateLayout(value: unknown): Layout | null {
   if (!isRecord(value)) return null;
   const { schemaVersion, title, presetId, room, booths, obstacles, doors, outlets, appliances } = value;
-  if (schemaVersion !== 1 || typeof title !== 'string' || typeof presetId !== 'string' || !isRoom(room)) return null;
+  if (schemaVersion !== 1 || !isTitle(title) || !isPresetId(presetId) || !isRoom(room)) return null;
   // The item counts are checked before any item is inspected, so an oversized payload is
   // refused without running the pairwise checks below over it.
   if (!Array.isArray(booths) || booths.length > maxImportedBooths
