@@ -1,17 +1,15 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { cellKey, doorClearZone, outletPoint } from './lib/audit';
 import type { AuditResult, Booth, Category, Layout, Obstacle, Rect } from './lib/types';
-import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel, resolveMarkerKey } from './lib/ux';
+import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel, resolveMarkerKey, solidName } from './lib/ux';
 
 export type Solid = Booth | Obstacle;
 const categoryStyles = {
   Food: 'food', 'Tech/Demo': 'tech', 'Stage/Loud': 'stage', 'Quiet/Sensory': 'quiet', Info: 'info',
 } as const;
 
-export function solidName(solid: Solid): string {
-  return 'name' in solid ? solid.name : solid.label;
-}
+export { solidName };
 
 const hatchPaths = {
   food: 'M0 .75L.75 0',
@@ -56,6 +54,7 @@ interface Props {
   zoomPercent?: number;
   svgRef?: RefObject<SVGSVGElement | null>;
   readOnly?: boolean;
+  focusRequest?: { key: string; token: number } | null;
   onSelect?: (id: string | null) => void;
   onDragStart?: (event: PointerEvent<SVGGElement>, solid: Solid) => void;
   onDragMove?: (event: PointerEvent<SVGSVGElement>) => void;
@@ -153,8 +152,18 @@ function reachPath(layout: Layout, reachable: Uint8Array): string {
 
 export function FloorPlan(props: Props) {
   const { layout, audit, showReach, selectedId = null, invalidPreview = null, zoomPercent = 100, svgRef, readOnly = false,
-    onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onRotate, onDelete } = props;
+    focusRequest, onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onRotate, onDelete } = props;
   const patternId = useId();
+  // Every focusable marker registers itself so the editor can move focus to the
+  // item an audit issue names, instead of leaving the judge to hunt the tab order.
+  const markerRefs = useRef(new Map<string, SVGGElement | null>());
+  const markerRef = (key: string) => (node: SVGGElement | null) => {
+    markerRefs.current.set(key, node);
+  };
+  useEffect(() => {
+    if (!focusRequest) return;
+    markerRefs.current.get(focusRequest.key)?.focus();
+  }, [focusRequest?.token]);
   const { widthCells: width, heightCells: height } = layout.room;
   const viewBoxWidth = width + 7.2;
   const viewBoxHeight = height + 3.7;
@@ -281,6 +290,7 @@ export function FloorPlan(props: Props) {
           <g
             className={`door ${door.kind}${readOnly ? '' : ' interactive'}${isSelected ? ' selected-marker' : ''}`}
             key={door.id}
+            ref={markerRef(`door:${door.id}`)}
             role={readOnly ? undefined : 'button'}
             tabIndex={readOnly ? undefined : 0}
             aria-label={readOnly ? undefined : doorLabel}
@@ -311,6 +321,7 @@ export function FloorPlan(props: Props) {
           : name;
         return (
           <g key={solid.id}
+            ref={markerRef(`${isBooth ? 'booth' : 'obstacle'}:${solid.id}`)}
             className={`solid ${style}${selectedId === solid.id ? ' selected' : ''}`}
             role={readOnly ? undefined : 'button'}
             tabIndex={readOnly ? undefined : 0}
@@ -359,6 +370,7 @@ export function FloorPlan(props: Props) {
         return (
           <g
             key={outlet.id}
+            ref={markerRef(`outlet:${outlet.id}`)}
             className={`outlet${outletSeverity ? ` outlet-${outletSeverity}` : ''}${readOnly ? '' : ' interactive'}${isSelected ? ' selected-marker' : ''}`}
             role={readOnly ? undefined : 'button'}
             tabIndex={readOnly ? undefined : 0}

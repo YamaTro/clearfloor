@@ -240,6 +240,93 @@ export function facingLabel(rotationDeg: Booth['rotationDeg']): string {
   }
 }
 
+/**
+ * The key the floor plan registers a marker under. The editor uses it to move
+ * focus to the item an audit issue names.
+ */
+export function markerKeyFor(layout: Layout, id: string): string | null {
+  if (layout.booths.some(booth => booth.id === id)) return `booth:${id}`;
+  if (layout.obstacles.some(obstacle => obstacle.id === id)) return `obstacle:${id}`;
+  if (layout.doors.some(door => door.id === id)) return `door:${id}`;
+  if (layout.outlets.some(outlet => outlet.id === id)) return `outlet:${id}`;
+  return null;
+}
+
+/** The display name of a booth or an obstacle. */
+export function solidName(solid: Booth | Obstacle): string {
+  return 'name' in solid ? solid.name : solid.label;
+}
+
+/** The compass direction a keyboard nudge moves an item in. */
+function directionLabel(dx: number, dy: number): string {
+  if (dx > 0) return 'east';
+  if (dx < 0) return 'west';
+  if (dy > 0) return 'south';
+  return 'north';
+}
+
+/** Where an item sits now, in meters, with the facing of a booth. */
+export function solidPlacement(solid: Booth | Obstacle): string {
+  const position = `${(solid.x * 0.5).toFixed(1)}, ${(solid.y * 0.5).toFixed(1)} meters`;
+  return 'category' in solid ? `${position}, facing ${facingLabel(solid.rotationDeg)}` : position;
+}
+
+/**
+ * Spoken feedback for a keyboard move. A move the editor refuses has to say so:
+ * a refused move that says nothing is indistinguishable from a dead key.
+ */
+export function moveAnnouncement(
+  solid: Booth | Obstacle,
+  dx: number,
+  dy: number,
+  outcome: 'moved' | 'edge' | 'blocked',
+): string {
+  const name = solidName(solid);
+  const direction = directionLabel(dx, dy);
+  if (outcome === 'edge') return `${name} is at the room edge and cannot move ${direction}.`;
+  if (outcome === 'blocked') return `${name} cannot move ${direction}. Something is in the way.`;
+  return `${name} moved ${direction}. Now at ${solidPlacement(solid)}.`;
+}
+
+/** Spoken feedback for a rotation, including the one the editor refuses. */
+export function rotateAnnouncement(solid: Booth | Obstacle, outcome: 'rotated' | 'blocked'): string {
+  const name = solidName(solid);
+  if (outcome === 'blocked') return `${name} cannot rotate here. Move it into open space first.`;
+  return `${name} rotated. Now facing ${facingLabel((solid as Booth).rotationDeg)}.`;
+}
+
+export function deleteAnnouncement(solid: Booth | Obstacle, remaining: number): string {
+  return `${solidName(solid)} deleted. ${remaining} items left on the plan.`;
+}
+
+export function addAnnouncement(solid: Booth | Obstacle): string {
+  return `${solidName(solid)} added at ${solidPlacement(solid)}.`;
+}
+
+export function renameAnnouncement(name: string): string {
+  return `Renamed to ${name}.`;
+}
+
+/** What a screen reader hears when a plan item becomes the active item. */
+export function selectionAnnouncement(solid: Booth | Obstacle): string {
+  const name = solidName(solid);
+  return 'category' in solid
+    ? `${name} selected. Arrow keys move it 0.5 meters, R rotates it, Delete removes it.`
+    : `${name} selected. Arrow keys move it 0.5 meters, Delete removes it.`;
+}
+
+export function historyAnnouncement(action: 'undo' | 'redo'): string {
+  return action === 'undo' ? 'Undid the last change.' : 'Redid the last change.';
+}
+
+export function presetAnnouncement(title: string, summary: string): string {
+  return `${title} loaded. ${summary}.`;
+}
+
+export function outletReassignAnnouncement(applianceName: string, outletLabel: string): string {
+  return `${applianceName} now plugs into ${outletLabel}.`;
+}
+
 type SolidItem = (Booth & { kind: 'booth'; displayName: string }) | (Obstacle & { kind: 'obstacle'; displayName: string });
 
 function findSolid(layout: Layout, id: string): SolidItem | null {

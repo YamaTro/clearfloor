@@ -11,10 +11,11 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
-import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
-import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement,
-  isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, resolveShortcut, severityLabel, stepZoom,
-  wrapDialogTab } from './lib/ux';
+import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage } from './lib/types';
+import { addAnnouncement, canZoomIn, canZoomOut, defaultZoomLevel, deleteAnnouncement, facingLabel, historyAnnouncement,
+  isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, moveAnnouncement,
+  markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut, rotateAnnouncement,
+  selectionAnnouncement, severityLabel, stepZoom, wrapDialogTab } from './lib/ux';
 import type { ZoomLevel } from './lib/ux';
 
 const introStorageKey = 'clearfloor.introDismissed';
@@ -172,7 +173,7 @@ function Scoreboard({ layout, audit, summary, onIssue, onOpenAuditGuide }: {
       </div>
       {audit.issues.length > 0 && (
         <p className="muted scoreboard-hint">
-          Select an issue to highlight it on the plan and open the item it names in the Inspector.
+          Select an issue to focus that item on the plan and open the item it names in the Inspector.
         </p>
       )}
       <IssueList layout={layout} issues={audit.issues} onSelect={onIssue} />
@@ -514,6 +515,8 @@ export default function App() {
   const [showIntro, setShowIntro] = useState(initialShowIntro);
   const [introFocusToken, setIntroFocusToken] = useState(0);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState({ text: '', token: 0 });
+  const [focusRequest, setFocusRequest] = useState<{ key: string; token: number } | null>(null);
   const [auditGuideOpen, setAuditGuideOpen] = useState(false);
   const [preview, setPreview] = useState<{ valid: Solid; invalid: Solid | null } | null>(null);
   const planRef = useRef<SVGSVGElement>(null);
@@ -550,6 +553,22 @@ export default function App() {
 
   function edit(update: (current: Layout) => Layout) {
     dispatch({ type: 'edit', update });
+  }
+
+  /**
+   * Speak an editor result back. The plan is a visual surface, so a keyboard or
+   * screen-reader user needs to hear what every edit did, and to hear it when an
+   * edit is refused as well as when it succeeds.
+   */
+  function announce(text: string) {
+    setAnnouncement(current => ({ text, token: current.token + 1 }));
+  }
+
+  /** Move DOM focus to the marker for a plan item, so the arrow keys work at once. */
+  function focusPlanMarker(id: string) {
+    const key = markerKeyFor(committed, id);
+    if (!key) return;
+    setFocusRequest(current => ({ key, token: (current?.token ?? 0) + 1 }));
   }
 
   function changeZoom(next: ZoomLevel) {
@@ -660,9 +679,17 @@ export default function App() {
     if (drag.current) return;
     setSelectedId(solid.id);
     const next = moveSolid(committed, solid.id, solid.x + dx, solid.y + dy);
-    if (!next) return;
+    if (!next) {
+      announce(moveAnnouncement(solid, dx, dy, 'blocked'));
+      return;
+    }
     const moved = [...next.booths, ...next.obstacles].find(item => item.id === solid.id);
-    if (moved && (moved.x !== solid.x || moved.y !== solid.y)) edit(() => next);
+    if (!moved || (moved.x === solid.x && moved.y === solid.y)) {
+      announce(moveAnnouncement(solid, dx, dy, 'edge'));
+      return;
+    }
+    edit(() => next);
+    announce(moveAnnouncement(moved, dx, dy, 'moved'));
   }
 
   function switchPreset(event: ChangeEvent<HTMLSelectElement>) {
@@ -674,6 +701,7 @@ export default function App() {
     setBanner(null);
     const next = preset.create();
     edit(() => next);
+    announce(presetAnnouncement(next.title, issueSummary(auditLayout(next))));
   }
 
   function addSolid(kind: 'booth' | 'obstacle') {
@@ -684,10 +712,13 @@ export default function App() {
       return;
     }
     const id = newSolidId(committed, kind);
+    const booth: Booth = { ...spot, id, name: 'New Booth', category: 'Info', rotationDeg: 0 };
+    const obstacle: Obstacle = { ...spot, id, label: 'Obstacle' };
     edit(current => kind === 'booth'
-      ? { ...current, booths: [...current.booths, { ...spot, id, name: 'New Booth', category: 'Info', rotationDeg: 0 }] }
-      : { ...current, obstacles: [...current.obstacles, { ...spot, id, label: 'Obstacle' }] });
+      ? { ...current, booths: [...current.booths, booth] }
+      : { ...current, obstacles: [...current.obstacles, obstacle] });
     setSelectedId(id);
+    announce(addAnnouncement(kind === 'booth' ? booth : obstacle));
   }
 
   function rotateBoothById(id: string) {
@@ -696,9 +727,13 @@ export default function App() {
     const next = rotateBoothInLayout(committed, id);
     if (!next) {
       setBanner({ message: 'Move the booth into open space before rotating it.', warning: true });
+      const blocked = committed.booths.find(booth => booth.id === id);
+      if (blocked) announce(rotateAnnouncement(blocked, 'blocked'));
       return;
     }
     edit(() => next);
+    const rotated = next.booths.find(booth => booth.id === id);
+    if (rotated) announce(rotateAnnouncement(rotated, 'rotated'));
   }
 
   function applyRoomSize(widthCells: number, heightCells: number): boolean {
@@ -715,6 +750,7 @@ export default function App() {
   function renameSolid(solid: Solid, value: string) {
     const name = value.trim();
     if (!name || name === solidName(solid)) return;
+    announce(renameAnnouncement(name));
     edit(current => {
       const match = [...current.booths, ...current.obstacles].find(item => item.id === solid.id);
       if (!match) return current;
@@ -724,9 +760,11 @@ export default function App() {
 
   function removeSolid(solid: Solid) {
     clearDrag();
+    const remaining = committed.booths.length + committed.obstacles.length - 1;
     edit(current => 'name' in solid ? deleteBooth(current, solid.id) : deleteObstacle(current, solid.id));
     setSelectedId(null);
     planHeadingRef.current?.focus();
+    announce(deleteAnnouncement(solid, remaining));
   }
 
   function showRoomSettings() {
@@ -734,11 +772,26 @@ export default function App() {
     inspectorHeadingRef.current?.focus();
   }
 
+  /** Selecting a plan marker also says which item became the active item. */
+  function selectOnPlan(id: string | null) {
+    setSelectedId(id);
+    if (!id) return;
+    const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === id);
+    if (solid) announce(selectionAnnouncement(solid));
+  }
+
   function selectIssue(issue: AuditIssue) {
     const target = issue.targetIds.find(id => committed.booths.some(booth => booth.id === id))
       ?? issue.targetIds[0];
     setSelectedId(target);
-    inspectorHeadingRef.current?.focus();
+    const solid = [...committed.booths, ...committed.obstacles].find(item => item.id === target);
+    const outlet = committed.outlets.find(item => item.id === target);
+    const door = committed.doors.find(item => item.id === target);
+    if (solid) announce(selectionAnnouncement(solid));
+    else if (outlet) announce(outlet.label + ' selected. Its load is shown in the Inspector.');
+    else if (door) announce(door.label + ' selected.');
+    else announce(issue.title + ' selected.');
+    focusPlanMarker(target);
   }
 
   async function copyShareLink() {
@@ -789,6 +842,7 @@ export default function App() {
     clearDrag();
     setSelectedId(null);
     dispatch({ type });
+    announce(historyAnnouncement(type));
   }
 
   function dismissIntro() {
@@ -966,6 +1020,9 @@ export default function App() {
 
         <div className="visually-hidden" role="status">{!banner?.warning && banner?.message}</div>
         <div className="visually-hidden" role="alert">{banner?.warning && banner.message}</div>
+        <div className="visually-hidden" role="status">
+          <span key={announcement.token}>{announcement.text}</span>
+        </div>
         {banner && (
           <div className={`banner${banner.warning ? ' banner-warning' : ''}`}>
             <div>
@@ -1006,8 +1063,8 @@ export default function App() {
                     className="zoom-readout"
                     onClick={() => { if (isZoomed) resetZoom(); }}
                     aria-disabled={!isZoomed}
-                    aria-label={`Zoom ${zoom}%, reset to 100%`}
-                    title="Reset zoom to 100%">{zoom}%</button>
+                    aria-label={isZoomed ? `Zoom ${zoom}%, reset to 100%` : `Zoom ${zoom}%`}
+                    title={isZoomed ? 'Reset zoom to 100%' : 'Zoom level'}>{zoom}%</button>
                   <button
                     type="button"
                     onClick={() => changeZoom(stepZoom(zoom, 'in'))}
@@ -1029,7 +1086,8 @@ export default function App() {
               aria-label={isZoomed ? 'Pan the zoomed floor plan with arrow keys' : undefined}>
               <FloorPlan layout={layout} audit={audit} showReach={showReach} svgRef={planRef}
                 zoomPercent={zoom}
-                selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={setSelectedId}
+                focusRequest={focusRequest}
+                selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={selectOnPlan}
                 onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge}
                 onRotate={rotateBoothById} onDelete={removeSolid} />
             </div>
@@ -1101,6 +1159,8 @@ export default function App() {
                             onChange={event => {
                               const outletId = event.currentTarget.value;
                               edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
+                              const outletLabel = layout.outlets.find(outlet => outlet.id === outletId)?.label ?? outletId;
+                              announce(outletReassignAnnouncement(appliance.applianceName, outletLabel));
                             }}>
                             {layout.outlets.map(outlet => <option key={outlet.id} value={outlet.id}>{outlet.label}</option>)}
                           </select>
@@ -1135,6 +1195,8 @@ export default function App() {
                             onChange={event => {
                               const outletId = event.currentTarget.value;
                               edit(current => reassignApplianceOutlet(current, appliance.id, outletId));
+                              const outletLabel = layout.outlets.find(outlet => outlet.id === outletId)?.label ?? outletId;
+                              announce(outletReassignAnnouncement(appliance.applianceName, outletLabel));
                               inspectorHeadingRef.current?.focus();
                             }}>
                             {layout.outlets.map(outlet => <option key={outlet.id} value={outlet.id}>{outlet.label}</option>)}

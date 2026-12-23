@@ -27,7 +27,7 @@ button, input:not([type="file"]), select {
 }
 button { font-size: .84rem; font-weight: 650; padding: .4rem .72rem; white-space: nowrap; }
 button:hover:not(:disabled) { background: #e8f2ef; border-color: #83a9a1; }
-button:disabled { cursor: default; color: #64777b; background: #eaf0ef; border-color: #d3dfdd; }
+button:disabled { cursor: default; color: #4f6367; background: #eaf0ef; border-color: #d3dfdd; }
 input:not([type="file"]), select { width: 100%; min-width: 0; padding: .36rem .52rem; }
 :focus-visible, #plan-heading:focus, #inspector-heading:focus {
   outline: 2.5px solid #006d61;
@@ -199,7 +199,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .zoom-controls .zoom-readout { min-inline-size: 56px; font-size: .8rem; }
 .zoom-controls button[aria-disabled="true"] {
   cursor: default;
-  color: #64777b;
+  color: #4f6367;
   background: #eaf0ef;
   border-color: #d3dfdd;
 }

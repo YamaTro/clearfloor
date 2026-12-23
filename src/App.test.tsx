@@ -102,7 +102,7 @@ describe('cold-open orientation', () => {
     const [editor, packet] = renderApp().split('<section class="print-packet"');
 
     expect(editor).toContain(
-      '<p class="muted scoreboard-hint">Select an issue to highlight it on the plan and open the item it names in the Inspector.</p>');
+      '<p class="muted scoreboard-hint">Select an issue to focus that item on the plan and open the item it names in the Inspector.</p>');
     expect(editor).toContain('<button type="button" class="issue-entry" title="Select this item on the plan"');
     expect(editor.match(/<span class="issue-action-cue">Select in plan<\/span>/g)).toHaveLength(3);
     expect(packet).not.toContain('Select in plan');
@@ -197,6 +197,14 @@ describe('accessible floor plan and dialog entry points', () => {
     expect(editor).toMatch(/<g[^>]+role="button"[^>]+tabindex="0"[^>]+aria-label="North Fire Exit, Fire exit"[^>]+aria-pressed="false"/);
     expect(packet).toContain('role="img" aria-label="Gym Fair (3 Issues Demo) floor plan"');
     expect(packet).not.toMatch(/role="button"|tabindex=|aria-pressed=/);
+  });
+
+  it('keeps a polite live region for what each editor action did', () => {
+    const markup = renderApp();
+
+    expect(markup).toContain('<div class="visually-hidden" role="status"><span></span></div>');
+    expect(markup).toMatch(/class="audit-badge has-issues"[^>]*>.*?3 modeled issues<\/span>/);
+    expect(markup).toContain('<div class="visually-hidden" role="alert"></div>');
   });
 
   it('announces dialog openers and labels the audit guide with its heading', () => {

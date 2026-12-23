@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import {
-  canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, doorAriaLabel, facingLabel,
-  isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint, loadBandLabel,
-  loadBandSymbol, outletAriaLabel, resolveMarkerKey, resolveShortcut, severityLabel, stepZoom, wrapDialogTab,
-  zoomLevels,
+  addAnnouncement, canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, deleteAnnouncement, doorAriaLabel, facingLabel,
+  historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint,
+  loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel, outletReassignAnnouncement,
+  presetAnnouncement, renameAnnouncement, resolveMarkerKey, resolveShortcut, rotateAnnouncement, selectionAnnouncement,
+  severityLabel, solidName, solidPlacement, stepZoom, wrapDialogTab, zoomLevels,
 } from './ux';
 
 const baseKey = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
@@ -348,5 +349,71 @@ describe('door and outlet map marker selection helpers', () => {
     expect(isSelectionActivationKey('Escape')).toBe(false);
     expect(isSelectionActivationKey('ArrowRight')).toBe(false);
     expect(isSelectionActivationKey('Tab')).toBe(false);
+  });
+});
+
+describe('spoken feedback for editor actions', () => {
+  const booth = { id: 'booth-1', name: 'Robotics Club', category: 'Tech/Demo', x: 2, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 } as const;
+  const obstacle = { id: 'obstacle-1', label: 'Bleacher Stack', x: 0, y: 10, widthCells: 6, heightCells: 2 } as const;
+
+  it('says where a booth moved to and how it faces', () => {
+    const moved = { ...booth, x: 3 };
+    expect(moveAnnouncement(moved, 1, 0, 'moved'))
+      .toBe('Robotics Club moved east. Now at 1.5, 2.0 meters, facing South.');
+    expect(moveAnnouncement(booth, -1, 0, 'moved')).toContain('moved west');
+    expect(moveAnnouncement(booth, 0, -1, 'moved')).toContain('moved north');
+    expect(moveAnnouncement(booth, 0, 1, 'moved')).toContain('moved south');
+  });
+
+  it('says why a refused move did nothing', () => {
+    expect(moveAnnouncement(booth, 0, -1, 'edge'))
+      .toBe('Robotics Club is at the room edge and cannot move north.');
+    expect(moveAnnouncement(booth, 1, 0, 'blocked'))
+      .toBe('Robotics Club cannot move east. Something is in the way.');
+  });
+
+  it('reports a rotation, and a rotation the editor refuses', () => {
+    expect(rotateAnnouncement({ ...booth, rotationDeg: 90 }, 'rotated'))
+      .toBe('Robotics Club rotated. Now facing East.');
+    expect(rotateAnnouncement(booth, 'blocked'))
+      .toBe('Robotics Club cannot rotate here. Move it into open space first.');
+  });
+
+  it('reports an add, a delete and a rename', () => {
+    expect(addAnnouncement(booth)).toBe('Robotics Club added at 1.0, 2.0 meters, facing South.');
+    expect(addAnnouncement(obstacle)).toBe('Bleacher Stack added at 0.0, 5.0 meters.');
+    expect(deleteAnnouncement(booth, 7)).toBe('Robotics Club deleted. 7 items left on the plan.');
+    expect(renameAnnouncement('Robotics Club')).toBe('Renamed to Robotics Club.');
+  });
+
+  it('names the active item and the keys that act on it', () => {
+    expect(selectionAnnouncement(booth))
+      .toBe('Robotics Club selected. Arrow keys move it 0.5 meters, R rotates it, Delete removes it.');
+    expect(selectionAnnouncement(obstacle))
+      .toBe('Bleacher Stack selected. Arrow keys move it 0.5 meters, Delete removes it.');
+  });
+
+  it('reports history, preset loads and outlet reassignments', () => {
+    expect(historyAnnouncement('undo')).toBe('Undid the last change.');
+    expect(historyAnnouncement('redo')).toBe('Redid the last change.');
+    expect(presetAnnouncement('Community Market Hall', '1 modeled issue'))
+      .toBe('Community Market Hall loaded. 1 modeled issue.');
+    expect(outletReassignAnnouncement('Kettle', 'Outlet C')).toBe('Kettle now plugs into Outlet C.');
+  });
+
+  it('describes where an item sits and what it is called', () => {
+    expect(solidName(booth)).toBe('Robotics Club');
+    expect(solidName(obstacle)).toBe('Bleacher Stack');
+    expect(solidPlacement(booth)).toBe('1.0, 2.0 meters, facing South');
+    expect(solidPlacement(obstacle)).toBe('0.0, 5.0 meters');
+  });
+
+  it('resolves the plan marker a focus request should target', () => {
+    const layout = presetA();
+    expect(markerKeyFor(layout, 'robotics')).toBe('booth:robotics');
+    expect(markerKeyFor(layout, 'bleachers')).toBe('obstacle:bleachers');
+    expect(markerKeyFor(layout, 'north-exit')).toBe('door:north-exit');
+    expect(markerKeyFor(layout, 'outlet-b')).toBe('outlet:outlet-b');
+    expect(markerKeyFor(layout, 'missing')).toBeNull();
   });
 });
