@@ -45,6 +45,28 @@ describe('audit results', () => {
     expect(markup).not.toContain('100% Safe &amp; Accessible');
   });
 
+  it('renders the documented Gym Fair walkthrough as 3, then 1, then 0 modeled issues', () => {
+    const gym = presetA();
+    const nudged = moveSolid(moveSolid(gym, 'book-swap', 8, 6)!, 'book-swap', 9, 6)!;
+    const fixed = reassignApplianceOutlet(nudged, 'gym-kettle', 'outlet-c');
+
+    const start = renderApp(encodeLayoutToHash(gym));
+    expect(start).toMatch(/class="audit-badge has-issues"[^>]*>.*?3 modeled issues<\/span>/);
+    expect(start).toContain('<span class="issue-count-pill">3 modeled issues</span>');
+
+    const middle = renderApp(encodeLayoutToHash(nudged));
+    expect(middle).toMatch(/class="audit-badge has-issues"[^>]*>.*?1 modeled issue<\/span>/);
+    expect(middle).toContain('<span class="issue-count-pill">1 modeled issue</span>');
+    expect(middle).toContain('Breaker overloaded');
+    expect(middle).not.toContain('Booth is unreachable');
+
+    const end = renderApp(encodeLayoutToHash(fixed));
+    expect(end).toMatch(/class="audit-badge all-clear"[^>]*>.*?0 modeled issues<\/span>/);
+    expect(end).toContain('<span class="issue-count-pill">0 modeled issues</span>');
+    expect(end).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
+    expect(end).not.toContain('100% Safe &amp; Accessible');
+  });
+
   it('describes the scope and threshold of the engine benchmark in the guide', () => {
     const markup = renderToStaticMarkup(<AuditGuideModal open onClose={() => {}} />);
 

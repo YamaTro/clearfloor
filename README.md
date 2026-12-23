@@ -36,7 +36,13 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 
 ## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
 
-ClearFloor includes three built-in presets: **Gym Fair (3 Issues Demo)**, **Community Market Hall** (demonstrates the 4.0 m loud/quiet acoustic rule), and **Blank Venue**.
+ClearFloor includes three built-in presets: **Gym Fair (3 Issues Demo)**, **Community Market Hall** (demonstrates the 4.0 m loud/quiet acoustic rule), and **Blank Venue**. Each preset opens with a pinned set of modeled findings:
+
+| Preset | Modeled issues at startup |
+| --- | --- |
+| Gym Fair (3 Issues Demo) | 3 — one unreachable booth, one narrow aisle, one overloaded breaker |
+| Community Market Hall | 1 — the loud/quiet separation warning |
+| Blank Venue | 0 — an empty 15 × 10 m room with two doors and two outlets |
 
 **Gym Fair** is the default layout and opens with **three modeled issues**.
 
@@ -48,6 +54,10 @@ Two edits clear all three modeled findings.
 
 1. **Widen the aisle (3 → 1 modeled issues).** Toggle **Wheelchair Overlay** to see where reach stops at the 0.5 m gap. Drag **Book & Zine Swap** two cells (1.0 m) east or Tab to it and press `→` twice. The aisle widens to 1.5 m, reach extends to Robotics Club's front, and both findings clear.
 2. **Reassign the kettle (1 → 0 modeled issues).** Select **Hot Tea & Cocoa**, **Outlet B**, or the **Breaker overloaded** issue in the Safety Scoreboard. Reassign **Kettle (1,200 W)** from **Outlet B** to **Outlet C**. Outlet B drops to 1,000 W (66.7%, OK) and Outlet C reaches 1,200 W (80.0%, the top of the green band). The header, Scoreboard, and print packet report **0 modeled issues**.
+
+**Community Market Hall** opens with **one modeled issue**: `Acoustic Folk Stage` and `Sensory-Friendly Lounge` are **2.0 m** apart, under the 4.0 m loud/quiet threshold. Move the lounge **four cells (2.0 m) west and three cells (1.5 m) south** — to grid position x 16, y 3 — and the warning clears with no other finding. A straight four-cell move west meets the 4.0 m rule on its own, but it parks the booth inside the `North Fire Exit` clear zone and raises a separate `EXIT_BLOCKED` error, so the exit zone has to stay clear.
+
+**Blank Venue** starts with **zero modeled issues**: a 15 × 10 m room, two doors, two outlets, and no booths or appliances.
 
 The demo shows an earlier build. Its closing audit badge corresponds to **0 modeled issues** in the current app. The 80% figure is the top of the modeled outlet load’s green band, and the timing figure refers to the single-preset engine benchmark below.
 
@@ -91,7 +101,7 @@ npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs 138 Vitest cases across five files in a single worker (`src/App.test.tsx` 19, `src/lib/audit.test.ts` 47, `src/lib/state.test.ts` 40, `src/lib/packet.test.ts` 9, `src/lib/ux.test.ts` 23). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, the print packet contents, UX helpers, and rendered audit results.
+- `npm test` runs 149 Vitest cases across six files in a single worker (`src/App.test.tsx` 20, `src/lib/audit.test.ts` 47, `src/lib/presets.test.ts` 10, `src/lib/state.test.ts` 40, `src/lib/packet.test.ts` 9, `src/lib/ux.test.ts` 23). It covers all six audit rules, the preset walkthroughs, serialization, share-payload edge cases, the engine benchmark, the print packet contents, UX helpers, and rendered audit results.
 - `npm run bench` prints the local audit-engine and floor-plan render timings, including a dense-hall layout, so the editor's hot paths can be re-measured after a change. On the shipped build it measured a 0.26 ms median and a 1.12 ms p95 for `auditLayout` on the Gym Fair preset, and a 0.62 ms median and a 1.20 ms p95 on a 60 × 40 cell stress layout with 80 booths.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
