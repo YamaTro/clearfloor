@@ -3,10 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      ClearFloor loads no third-party asset and makes no network request, so the policy
+      allows only same-origin scripts, styles and images and blocks every other
+      destination. 'connect-src self' keeps the rule enforceable: a third-party fetch,
+      beacon or socket cannot be added without this policy being relaxed first.
+    -->
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <link rel="icon" href="data:," />
     <title>ClearFloor — Event Floor Planner</title>
-    <script type="module" crossorigin src="/clearfloor/assets/index-DY1BCYrz.js"></script>
-    <link rel="stylesheet" crossorigin href="/clearfloor/assets/index-DonnM_o7.css">
+    <script type="module" crossorigin src="/clearfloor/assets/index-ClQZSpPR.js"></script>
+    <link rel="stylesheet" crossorigin href="/clearfloor/assets/index-D4likAtf.css">
   </head>
   <body>
     <div id="root"></div>
