@@ -5,7 +5,7 @@ import type { Solid } from './FloorPlan';
 import { auditLayout, canPlace, formatLoadPercent } from './lib/audit';
 import { presetA, presets } from './lib/presets';
 import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, editorLayout, encodeLayoutToHash,
-  exportLayoutToJson, historyReducer, importLayoutFromJson, isValidBreakerAmps, maxBreakerAmps,
+  exportLayoutToJson, historyReducer, importLayoutFile, isValidBreakerAmps, maxBreakerAmps,
   maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
   minRoomWidthCells, moveSolid,
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
@@ -762,22 +762,18 @@ export default function App() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    try {
-      const imported = importLayoutFromJson(await file.text());
-      if (!imported) {
-        setBanner({ message: 'Choose a valid ClearFloor layout using schema version 1.', warning: true });
-        return;
-      }
-      clearDrag();
-      resetZoom();
-      setPrintPreviewOpen(false);
-      setAuditGuideOpen(false);
-      setSelectedId(null);
-      edit(() => imported);
-      setBanner({ message: `Imported ${imported.title}.` });
-    } catch {
-      setBanner({ message: 'The selected file could not be read.', warning: true });
+    const result = await importLayoutFile(file);
+    if (!result.ok) {
+      setBanner({ message: result.error, warning: true });
+      return;
     }
+    clearDrag();
+    resetZoom();
+    setPrintPreviewOpen(false);
+    setAuditGuideOpen(false);
+    setSelectedId(null);
+    edit(() => result.layout);
+    setBanner({ message: `Imported ${result.layout.title}.` });
   }
 
   function changeHistory(type: 'undo' | 'redo') {

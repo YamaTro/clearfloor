@@ -12,6 +12,20 @@ export const maxRoomWidthCells = 60;
 export const minRoomHeightCells = 12;
 export const maxRoomHeightCells = 40;
 export const historyLimit = 50;
+// Limits for an imported layout. A share link is already capped at maxHashPayloadLength,
+// but a picked JSON file is not, so the validator needs its own bounds: they keep the
+// pairwise overlap check in validateLayout and the render of an imported layout bounded.
+export const maxImportedBooths = 500;
+export const maxImportedObstacles = 500;
+export const maxImportedDoors = 200;
+export const maxImportedOutlets = 500;
+export const maxImportedAppliances = 2000;
+// An imported name is drawn on the plan and repeated in the print packet, so it stays
+// short enough to render without building a large intermediate list of label lines.
+export const maxImportedLabelLength = 120;
+// A JSON import reads the whole file into memory, so an oversized file is refused before
+// it is read.
+export const maxImportFileBytes = 2 * 1024 * 1024;
 // Modeled electrical limits. They keep every accepted layout's load percentage finite and
 // readable, so an imported layout can never show a meaningless overload figure.
 export const maxApplianceWatts = 100_000;
@@ -55,14 +69,22 @@ function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+/**
+ * A name or label that the editor can draw on the plan and print. The in-app rename
+ * field stops at 40 characters; an imported value is allowed more room but stays bounded.
+ */
+function isLabel(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= maxImportedLabelLength;
+}
+
 function isBooth(value: unknown, room: Room): value is Booth {
-  return isRecord(value) && isId(value.id) && isRect(value, room) && typeof value.name === 'string'
+  return isRecord(value) && isId(value.id) && isRect(value, room) && isLabel(value.name)
     && categories.some(category => category === value.category)
     && rotations.some(rotation => rotation === value.rotationDeg);
 }
 
 function isObstacle(value: unknown, room: Room): value is Obstacle {
-  return isRecord(value) && isId(value.id) && isRect(value, room) && typeof value.label === 'string';
+  return isRecord(value) && isId(value.id) && isRect(value, room) && isLabel(value.label);
 }
 
 function wallLength(room: Room, wall: Wall): number {
@@ -98,7 +120,7 @@ export function canPlaceDoor(
 function isDoor(value: unknown, room: Room): value is Door {
   if (!isRecord(value)) return false;
   const wall = walls.find(wall => wall === value.wall);
-  return wall !== undefined && isId(value.id) && typeof value.label === 'string'
+  return wall !== undefined && isId(value.id) && isLabel(value.label)
     && (value.kind === 'entrance' || value.kind === 'fire_exit') && isInteger(value.offsetCells, 1)
     && isInteger(value.widthCells, 1) && value.offsetCells + value.widthCells <= wallLength(room, wall) - 1;
 }
@@ -106,7 +128,7 @@ function isDoor(value: unknown, room: Room): value is Door {
 function isOutlet(value: unknown, room: Room): value is Outlet {
   if (!isRecord(value)) return false;
   const wall = walls.find(wall => wall === value.wall);
-  return wall !== undefined && isId(value.id) && typeof value.label === 'string'
+  return wall !== undefined && isId(value.id) && isLabel(value.label)
     && isInteger(value.offsetCells, 0) && value.offsetCells < wallLength(room, wall)
     && (value.breakerAmps === null || isValidBreakerAmps(value.breakerAmps));
 }
@@ -114,7 +136,7 @@ function isOutlet(value: unknown, room: Room): value is Outlet {
 function isAppliance(value: unknown, boothIds: Set<string>, outletIds: Set<string>): value is Appliance {
   return isRecord(value) && isId(value.id) && isId(value.boothId) && isId(value.outletId)
     && boothIds.has(value.boothId) && outletIds.has(value.outletId)
-    && typeof value.applianceName === 'string'
+    && isLabel(value.applianceName)
     && isNumber(value.watts) && value.watts >= 0 && value.watts <= maxApplianceWatts;
 }
 
@@ -122,14 +144,21 @@ export function validateLayout(value: unknown): Layout | null {
   if (!isRecord(value)) return null;
   const { schemaVersion, title, presetId, room, booths, obstacles, doors, outlets, appliances } = value;
   if (schemaVersion !== 1 || typeof title !== 'string' || typeof presetId !== 'string' || !isRoom(room)) return null;
-  if (!Array.isArray(booths) || !booths.every(item => isBooth(item, room))
-    || !Array.isArray(obstacles) || !obstacles.every(item => isObstacle(item, room))
-    || !Array.isArray(doors) || !doors.every(item => isDoor(item, room))
-    || !Array.isArray(outlets) || !outlets.every(item => isOutlet(item, room))) return null;
+  // The item counts are checked before any item is inspected, so an oversized payload is
+  // refused without running the pairwise checks below over it.
+  if (!Array.isArray(booths) || booths.length > maxImportedBooths
+    || !Array.isArray(obstacles) || obstacles.length > maxImportedObstacles
+    || !Array.isArray(doors) || doors.length > maxImportedDoors
+    || !Array.isArray(outlets) || outlets.length > maxImportedOutlets
+    || !Array.isArray(appliances) || appliances.length > maxImportedAppliances) return null;
+  if (!booths.every(item => isBooth(item, room))
+    || !obstacles.every(item => isObstacle(item, room))
+    || !doors.every(item => isDoor(item, room))
+    || !outlets.every(item => isOutlet(item, room))) return null;
 
   const boothIds = new Set(booths.map(booth => booth.id));
   const outletIds = new Set(outlets.map(outlet => outlet.id));
-  if (!Array.isArray(appliances) || !appliances.every(item => isAppliance(item, boothIds, outletIds))) return null;
+  if (!appliances.every(item => isAppliance(item, boothIds, outletIds))) return null;
   const ids = [...booths, ...obstacles, ...doors, ...outlets, ...appliances].map(item => item.id);
   if (new Set(ids).size !== ids.length) return null;
 
@@ -158,6 +187,32 @@ export function importLayoutFromJson(json: string): Layout | null {
   } catch {
     return null;
   }
+}
+
+export type LayoutImportResult =
+  | { ok: true; layout: Layout }
+  | { ok: false; error: string };
+
+/**
+ * Read a layout from a picked JSON file. The size is checked before the file is read, so
+ * an oversized file is refused instead of being loaded into memory.
+ */
+export async function importLayoutFile(file: File): Promise<LayoutImportResult> {
+  if (file.size > maxImportFileBytes) {
+    return {
+      ok: false,
+      error: `Choose a ClearFloor JSON file under ${Math.round(maxImportFileBytes / 1024)} KB.`,
+    };
+  }
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    return { ok: false, error: 'The selected file could not be read.' };
+  }
+  const layout = importLayoutFromJson(text);
+  if (!layout) return { ok: false, error: 'Choose a valid ClearFloor layout using schema version 1.' };
+  return { ok: true, layout };
 }
 
 function base64Url(binary: string): string {

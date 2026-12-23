@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
-  deleteOutlet, editorLayout, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
-  isValidBreakerAmps, maxApplianceWatts, maxBreakerAmps, maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells,
+  deleteOutlet, editorLayout, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer,
+  importLayoutFile, importLayoutFromJson,
+  isValidBreakerAmps, maxApplianceWatts, maxBreakerAmps, maxHashPayloadLength, maxImportFileBytes, maxImportedAppliances,
+  maxImportedBooths, maxImportedDoors, maxImportedLabelLength, maxImportedObstacles, maxImportedOutlets,
+  maxRoomHeightCells, maxRoomWidthCells,
   minBreakerAmps, minRoomHeightCells, minRoomSize, minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom,
   resizeSolid, rotateBoothInLayout, validateLayout } from './state';
 
@@ -493,6 +496,123 @@ describe('modeled electrical import bounds', () => {
     expect(validateLayout(room)).toBeNull();
     room.room.defaultBreakerAmps = maxBreakerAmps + 1;
     expect(validateLayout(room)).toBeNull();
+  });
+});
+
+describe('imported layout resource bounds', () => {
+  const bigRoom = { ...presetC().room, widthCells: maxRoomWidthCells, heightCells: maxRoomHeightCells };
+
+  // A grid of 1x1 cells, so a list this long never overlaps itself.
+  function boothList(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `booth-${index}`,
+      name: `Booth ${index}`,
+      category: 'Info' as const,
+      x: index % maxRoomWidthCells,
+      y: Math.floor(index / maxRoomWidthCells),
+      widthCells: 1,
+      heightCells: 1,
+      rotationDeg: 0 as const,
+    }));
+  }
+
+  // The largest room holds 58 doors on each 60-cell wall and 38 on each 40-cell wall.
+  function doorList(count: number) {
+    const slots: Array<{ wall: 'N' | 'S' | 'E' | 'W'; offsetCells: number }> = [];
+    for (const wall of ['N', 'S'] as const) {
+      for (let offset = 1; offset <= maxRoomWidthCells - 2; offset++) slots.push({ wall, offsetCells: offset });
+    }
+    for (const wall of ['E', 'W'] as const) {
+      for (let offset = 1; offset <= maxRoomHeightCells - 2; offset++) slots.push({ wall, offsetCells: offset });
+    }
+    return slots.slice(0, count).map((slot, index) => ({
+      id: `door-${index}`, label: `Door ${index}`, kind: 'entrance' as const,
+      wall: slot.wall, offsetCells: slot.offsetCells, widthCells: 1,
+    }));
+  }
+
+  // Outlets may share a wall offset, so only the count bounds this list.
+  function outletList(count: number) {
+    const slots: Array<{ wall: 'N' | 'S' | 'E' | 'W'; offsetCells: number }> = [];
+    for (const wall of ['N', 'S'] as const) {
+      for (let offset = 0; offset < maxRoomWidthCells; offset++) slots.push({ wall, offsetCells: offset });
+    }
+    for (const wall of ['E', 'W'] as const) {
+      for (let offset = 0; offset < maxRoomHeightCells; offset++) slots.push({ wall, offsetCells: offset });
+    }
+    return Array.from({ length: count }, (_, index) => {
+      const slot = slots[index % slots.length];
+      return {
+        id: `outlet-${index}`, label: `Outlet ${index}`, wall: slot.wall, offsetCells: slot.offsetCells, breakerAmps: null,
+      };
+    });
+  }
+
+  it('TC-29 refuses an imported layout with more booths or obstacles than the editor bounds', () => {
+    const base = { ...presetC(), room: bigRoom };
+
+    expect(validateLayout({ ...base, booths: boothList(maxImportedBooths) })).not.toBeNull();
+    expect(validateLayout({ ...base, booths: boothList(maxImportedBooths + 1) })).toBeNull();
+    expect(importLayoutFromJson(exportLayoutToJson({ ...base, booths: boothList(maxImportedBooths + 1) }))).toBeNull();
+
+    const obstacles = boothList(maxImportedObstacles).map((booth, index) => ({
+      id: `obstacle-${index}`, label: `Obstacle ${index}`,
+      x: booth.x, y: booth.y, widthCells: 1, heightCells: 1,
+    }));
+    expect(validateLayout({ ...base, obstacles })).not.toBeNull();
+    expect(validateLayout({ ...base, obstacles: [...obstacles, ...boothList(1).map((booth, index) => ({
+      id: `extra-obstacle-${index}`, label: 'Extra Obstacle', x: booth.x, y: booth.y, widthCells: 1, heightCells: 1,
+    }))] })).toBeNull();
+  });
+
+  it('TC-29 refuses an imported layout with more doors, outlets or appliances than the editor bounds', () => {
+    const base = { ...presetC(), room: bigRoom };
+    const doors = doorList(192);
+    expect(doors).toHaveLength(192);
+    expect(validateLayout({ ...base, doors })).not.toBeNull();
+    expect(validateLayout({ ...base, doors: [...doors, ...doors.slice(0, maxImportedDoors + 1 - 192)] })).toBeNull();
+
+    const outlets = outletList(maxImportedOutlets);
+    expect(validateLayout({ ...base, outlets })).not.toBeNull();
+    expect(validateLayout({ ...base, outlets: outletList(maxImportedOutlets + 1) })).toBeNull();
+
+    const applianceList = (count: number) => Array.from({ length: count }, (_, index) => ({
+      id: `app-${index}`, boothId: 'robotics', outletId: 'outlet-a', applianceName: 'Amp', watts: 10,
+    }));
+    const withAppliances = { ...presetA(), appliances: applianceList(maxImportedAppliances) };
+    expect(validateLayout(withAppliances)).not.toBeNull();
+    expect(validateLayout({ ...withAppliances, appliances: applianceList(maxImportedAppliances + 1) })).toBeNull();
+  });
+
+  it('TC-29 refuses an imported name or label that is too long to draw on the plan', () => {
+    const layout = presetA();
+    const tooLong = 'B'.repeat(maxImportedLabelLength + 1);
+    const atLimit = 'B'.repeat(maxImportedLabelLength);
+
+    expect(validateLayout({ ...layout, booths: layout.booths.map(booth => booth.id === 'robotics' ? { ...booth, name: atLimit } : booth) })).not.toBeNull();
+    expect(validateLayout({ ...layout, booths: layout.booths.map(booth => booth.id === 'robotics' ? { ...booth, name: tooLong } : booth) })).toBeNull();
+    expect(validateLayout({ ...layout, obstacles: layout.obstacles.map(obstacle => ({ ...obstacle, label: tooLong })) })).toBeNull();
+    expect(validateLayout({ ...layout, outlets: layout.outlets.map(outlet => ({ ...outlet, label: tooLong })) })).toBeNull();
+    expect(validateLayout({ ...layout, doors: layout.doors.map(door => ({ ...door, label: tooLong })) })).toBeNull();
+    expect(validateLayout({ ...layout, appliances: layout.appliances.map(appliance => ({ ...appliance, applianceName: tooLong })) })).toBeNull();
+
+    const renamed = { ...layout, booths: layout.booths.map(booth => booth.id === 'robotics' ? { ...booth, name: tooLong } : booth) };
+    expect(importLayoutFromJson(exportLayoutToJson(renamed))).toBeNull();
+    expect(decodeLayoutFromHash(encodeLayoutToHash(renamed))).toBeNull();
+  });
+
+  it('TC-29 refuses an oversized import file before it is read', async () => {
+    const accepted = await importLayoutFile(new File([exportLayoutToJson(presetA())], 'layout.json', { type: 'application/json' }));
+    expect(accepted.ok).toBe(true);
+    if (accepted.ok) expect(accepted.layout).toEqual(presetA());
+
+    const huge = await importLayoutFile(new File([new Uint8Array(maxImportFileBytes + 1)], 'huge.json', { type: 'application/json' }));
+    expect(huge.ok).toBe(false);
+    if (!huge.ok) expect(huge.error).toContain('KB');
+
+    const broken = await importLayoutFile(new File(['{not json'], 'broken.json', { type: 'application/json' }));
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) expect(broken.error).toContain('valid ClearFloor layout');
   });
 });
 
