@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import { canPlaceDoor, clampDoorOffset, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle,
-  deleteOutlet, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
+  deleteOutlet, editorLayout, encodeLayoutToHash, exportLayoutToJson, historyLimit, historyReducer, importLayoutFromJson,
   isValidBreakerAmps, maxApplianceWatts, maxBreakerAmps, maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells,
   minBreakerAmps, minRoomHeightCells, minRoomSize, minRoomWidthCells, moveSolid, reassignApplianceOutlet, resizeRoom,
   resizeSolid, rotateBoothInLayout, validateLayout } from './state';
@@ -493,5 +493,32 @@ describe('modeled electrical import bounds', () => {
     expect(validateLayout(room)).toBeNull();
     room.room.defaultBreakerAmps = maxBreakerAmps + 1;
     expect(validateLayout(room)).toBeNull();
+  });
+});
+
+describe('editor layout and the printed packet layout', () => {
+  it('applies a drag preview to the editor layout but not to the committed layout', () => {
+    const committed = presetA();
+    const booth = committed.booths[0];
+    const preview = { valid: { ...booth, x: booth.x + 2 }, invalid: null };
+
+    // The printed packet describes the committed layout, so a drag preview must not reach it.
+    expect(editorLayout(committed, null)).toBe(committed);
+
+    const editing = editorLayout(committed, preview);
+    expect(editing.booths[0].x).toBe(booth.x + 2);
+    expect(committed.booths[0].x).toBe(booth.x);
+  });
+
+  it('keeps the previewed booth at the previewed position for the whole drag', () => {
+    const committed = presetA();
+    const booth = committed.booths.find(item => item.id === 'book-swap')!;
+    const preview = { valid: { ...booth, x: 9, y: 6 }, invalid: null };
+
+    const editing = editorLayout(committed, preview);
+    const moved = editing.booths.find(item => item.id === 'book-swap')!;
+    expect(moved.x).toBe(9);
+    expect(moved.y).toBe(6);
+    expect(committed.booths.find(item => item.id === 'book-swap')!.x).toBe(booth.x);
   });
 });

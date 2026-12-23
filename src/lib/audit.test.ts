@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditLayout, canPlace, cellKey, formatLoadPercent, loadBand, rectsOverlap } from './audit';
+import { auditLayout, canPlace, cellKey, formatLoadPercent, isReachable, loadBand, reachableCellCount, rectsOverlap } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import type { AuditIssue, Layout } from './types';
 
@@ -25,16 +25,18 @@ function issuesFor(layout: Layout, ruleCode: AuditIssue['ruleCode']): AuditIssue
 
 describe('wheelchair access and exits', () => {
   it('TC-01 reaches a booth through a 3-cell aisle', () => {
-    const result = auditLayout(aisle(3));
+    const layout = aisle(3);
+    const result = auditLayout(layout);
     expect(result.issues).toEqual([]);
-    expect(result.reachableCells.has(cellKey(5, 2))).toBe(true);
-    expect(result.reachableCells.has(cellKey(6, 2))).toBe(true);
-    expect(result.reachableCells.has(cellKey(4, 5))).toBe(false);
+    expect(isReachable(layout, result, 5, 2)).toBe(true);
+    expect(isReachable(layout, result, 6, 2)).toBe(true);
+    expect(isReachable(layout, result, 4, 5)).toBe(false);
   });
 
   it('TC-02 cannot reach a booth through a 2-cell choke', () => {
-    const result = auditLayout(aisle(2));
-    expect(result.reachableCells.has(cellKey(5, 2))).toBe(false);
+    const layout = aisle(2);
+    const result = auditLayout(layout);
+    expect(isReachable(layout, result, 5, 2)).toBe(false);
     expect(result.issues.map(issue => issue.ruleCode)).toEqual(['UNREACHABLE_BOOTH', 'PINCH_POINT']);
     expect(result.issues[0].targetIds).toEqual(['desk']);
   });
@@ -81,7 +83,7 @@ describe('wheelchair access and exits', () => {
     const layout = presetC();
     layout.obstacles.push({ id: 'door-block', label: 'Door Block', x: 13, y: 19, widthCells: 3, heightCells: 1 });
     const result = auditLayout(layout);
-    expect(result.reachableCells.size).toBe(0);
+    expect(reachableCellCount(result)).toBe(0);
     expect(issuesFor(layout, 'EXIT_BLOCKED').map(issue => issue.targetIds)).toEqual([['north-exit']]);
   });
 
@@ -95,7 +97,7 @@ describe('wheelchair access and exits', () => {
       { id: 'right-choke', label: 'Right Choke', x: 15, y: 3, widthCells: 4, heightCells: 2 },
     );
     const result = auditLayout(layout);
-    expect(result.reachableCells.has(cellKey(13, 2))).toBe(true);
+    expect(isReachable(layout, result, 13, 2)).toBe(true);
     expect(result.issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED').map(issue => issue.targetIds)).toEqual([['north-exit']]);
   });
 
@@ -114,7 +116,7 @@ describe('wheelchair access and exits', () => {
 
     const both = auditLayout(layout);
     expect(both.issues).toEqual([]);
-    expect(both.reachableCells.has(cellKey(14, 8))).toBe(false);
+    expect(isReachable(layout, both, 14, 8)).toBe(false);
 
     layout.doors = layout.doors.filter(door => door.id !== 'east-entry');
     const westOnly = auditLayout(layout);
@@ -122,8 +124,8 @@ describe('wheelchair access and exits', () => {
       ['UNREACHABLE_BOOTH', ['east-desk']],
       ['EXIT_BLOCKED', ['east-exit']],
     ]);
-    expect(westOnly.reachableCells.has(cellKey(3, 6))).toBe(true);
-    expect(westOnly.reachableCells.has(cellKey(21, 6))).toBe(false);
+    expect(isReachable(layout, westOnly, 3, 6)).toBe(true);
+    expect(isReachable(layout, westOnly, 21, 6)).toBe(false);
   });
 });
 
@@ -261,7 +263,7 @@ describe('electrical audit', () => {
     expect(crossings[0].targetIds).toContain('amp');
     expect(crossings[0].cells).toContainEqual({ x: 6, y: 4 });
     expect(crossings[0].cells.some(cell => cell.x === 9 || cell.x === 10)).toBe(false);
-    expect(crossings[0].cells.every(cell => result.reachableCells.has(cellKey(cell.x, cell.y)))).toBe(true);
+    expect(crossings[0].cells.every(cell => isReachable(layout, result, cell.x, cell.y))).toBe(true);
     expect(new Set(crossings[0].cells.map(cell => cellKey(cell.x, cell.y))).size).toBe(crossings[0].cells.length);
   });
 
@@ -277,8 +279,8 @@ describe('electrical audit', () => {
 
     const result = auditLayout(layout);
     // The segment from (1,1) to (8,4.5) grazes the corners of two reachable cells at (3,2).
-    expect(result.reachableCells.has(cellKey(3, 1))).toBe(true);
-    expect(result.reachableCells.has(cellKey(2, 2))).toBe(true);
+    expect(isReachable(layout, result, 3, 1)).toBe(true);
+    expect(isReachable(layout, result, 2, 2)).toBe(true);
     expect(result.issues.filter(issue => issue.ruleCode === 'CORD_CROSSING')).toMatchObject([{
       targetIds: ['demo', 'outlet-east', 'amp'],
       cells: [{ x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 2 }, { x: 5, y: 3 }, { x: 6, y: 3 }, { x: 7, y: 4 }],
@@ -375,7 +377,7 @@ describe('acoustic proximity and venue presets', () => {
     };
     const emptyAudit = auditLayout(empty);
     expect(emptyAudit.issues).toEqual([]);
-    expect(emptyAudit.reachableCells.size).toBe(0);
+    expect(reachableCellCount(emptyAudit)).toBe(0);
     expect(emptyAudit.outletLoads).toEqual([]);
 
     const tiny: Layout = {
@@ -384,7 +386,7 @@ describe('acoustic proximity and venue presets', () => {
       booths: [{ id: 'b1', name: 'Mini Desk', category: 'Info', x: 0, y: 0, widthCells: 1, heightCells: 1, rotationDeg: 0 }],
     };
     const tinyAudit = auditLayout(tiny);
-    expect(tinyAudit.reachableCells.size).toBe(0);
+    expect(reachableCellCount(tinyAudit)).toBe(0);
     expect(tinyAudit.issues.map(issue => issue.ruleCode)).toEqual(['UNREACHABLE_BOOTH']);
 
     const large: Layout = {
@@ -393,7 +395,7 @@ describe('acoustic proximity and venue presets', () => {
     };
     const largeAudit = auditLayout(large);
     expect(largeAudit.issues).toEqual([]);
-    expect(largeAudit.reachableCells.size).toBe(60 * 40);
+    expect(reachableCellCount(largeAudit)).toBe(60 * 40);
   });
 
   it('each preset factory returns an independently editable layout', () => {

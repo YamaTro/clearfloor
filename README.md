@@ -31,7 +31,7 @@ Organizers can capture a layout snapshot in a share link, export or import JSON,
 - Add or drag booths and obstacles, rotate booths, and inspect doors and outlets from presets or schema-validated JSON. JSON also supports custom dimensions, appliance wattages, and per-outlet ratings. An imported room must be between **8.0 × 6.0 m** and **30.0 × 20.0 m**, the range the room controls allow, so every accepted layout stays resizable. Imported appliance wattage must be **0–100,000 W** and breaker ratings **1–1,000 A**, so every accepted layout has a finite modeled load percentage.
 - Tab to a floor plan marker and press Enter or Space to select it. With a booth or obstacle focused, arrow keys move it by 0.5 m and `Delete` or `Backspace` removes it. `R` rotates a focused booth by 90°. `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y` redoes, and `Esc` deselects or closes a dialog. The editor keeps up to 50 undo snapshots.
 - The map uses patterns for booth categories, door zones, modeled reach, and issue cells. The Safety Scoreboard pairs load and issue states with text and symbols.
-- Copy a share link or use schema v1 JSON export and import. The A4 Setup Packet Preview opens the browser print dialog through **Print / Save PDF**.
+- Copy a share link or use schema v1 JSON export and import. The A4 Setup Packet Preview opens the browser print dialog through **Print / Save PDF**. The printed packet carries the scaled plan and legend, the modeled findings with their fix hints, the booth directory, door and fixed-fixture locations, the outlet load table, an unticked venue sign-off checklist for the checks ClearFloor cannot make, and the model's assumptions and limits.
 - Zoom buttons step through 100%, 150%, 200%, and 300%. Scroll the enlarged map to pan, or Tab to the map’s scroll area and use arrow keys. Chromium checks on December 20 and 21, 2026, against an earlier build, covered the overlay toggle, zoom, outlet selection, and a booth drag, with touch emulation at 390 × 844 in the mobile runs.
 
 ## Preset Walkthrough: Gym Fair (3 Issues → 0 in Two Moves)
@@ -57,12 +57,13 @@ ClearFloor is a static React 19, TypeScript, and Vite single-page app. React and
 
 - **`src/lib/`** contains the TypeScript audit, layout, and editor logic tested with Vitest.
   - `types.ts` — `schemaVersion: 1` layout model, room/entity interfaces, and audit result types.
-  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`, `formatLoadPercent`). The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
+  - `audit.ts` — pure deterministic audit engine (`auditLayout`, `canPlace`, `doorClearZone`, `outletPoint`, `loadBand`, `formatLoadPercent`, `isReachable`). The reach result is a row-major byte grid rather than a set of string keys, so a drag preview does not allocate one string per cell. The Vitest benchmark times 100 `auditLayout` calls after warm-up on the 40 × 28-cell Gym Fair preset and checks that the median and p95 are below 10 ms.
   - `state.ts` — schema validation (`validateLayout`), UTF-8 JSON as base64url with up to 32,768 encoded characters after `#l=`, JSON export/import, placement/rotation/room-resize guards, and an immutable history reducer with a 50-snapshot undo limit.
   - `presets.ts` — factory functions for Gym Fair, Community Market Hall, and Blank Venue.
   - `ux.ts` — keyboard shortcut resolver, zoom level stepping/clamping, door/outlet accessibility labels, non-color status labels, dialog Tab wrapping, and plain-English fix hints.
+  - `packet.ts` — the printed packet's data model: the venue sign-off checklist, the model assumptions and limits, and the door and fixed-fixture rows.
 - **`src/FloorPlan.tsx`** renders the SVG grid, overlay, hatched zones, booths, obstacles, doors, and outlets. Entities are selectable by pointer or keyboard in the editor, and the A4 packet uses the same renderer in read-only mode.
-- **`src/App.tsx` and `src/styles.css`** provide the editor, zoom and scroll panning, Inspector, Safety Scoreboard, audit guide dialog, share restoration at startup and on `hashchange`, and A4 print formatting. Both dialogs wrap Tab and Shift+Tab at their edges, and the editor is marked `inert` while a dialog is open. If the clipboard is unavailable, the app displays the link for manual copying. For larger layouts, export a JSON file.
+- **`src/App.tsx` and `src/styles.css`** provide the editor, zoom and scroll panning, Inspector, Safety Scoreboard, audit guide dialog, share restoration at startup and on `hashchange`, and A4 print formatting. The packet is memoized and rendered from the committed layout, so a live drag preview does not re-render the hidden second copy of the plan. Both dialogs wrap Tab and Shift+Tab at their edges, and the editor is marked `inert` while a dialog is open. If the clipboard is unavailable, the app displays the link for manual copying. For larger layouts, export a JSON file.
 
 The model uses axis-aligned rectangles, a fixed wheelchair footprint, straight cord paths, and distance as a proxy for acoustic separation. **0 modeled issues** describes the findings for the entered layout. An omitted exit has no zone to check. The outlet rule evaluates each outlet separately and adds a finding only above modeled capacity, so an amber load can appear alongside zero findings. Review actual clearances, exit routes, cord routes, shared circuits, outlet capacity, and sound conditions with venue staff before setup.
 
@@ -74,11 +75,13 @@ Verified with Node.js 24.22.1 and npm 10.9.4.
 npm install
 npm run dev
 npm test
+npm run bench
 npm run build
 ```
 
 - `npm run dev` starts the local Vite dev server under `/clearfloor/`.
-- `npm test` runs 116 Vitest cases across four files in a single worker (`src/App.test.tsx` 15, `src/lib/audit.test.ts` 44, `src/lib/state.test.ts` 34, `src/lib/ux.test.ts` 23). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, UX helpers, and rendered audit results.
+- `npm test` runs 131 Vitest cases across five files in a single worker (`src/App.test.tsx` 19, `src/lib/audit.test.ts` 44, `src/lib/state.test.ts` 36, `src/lib/packet.test.ts` 9, `src/lib/ux.test.ts` 23). It covers all six audit rules, presets, serialization, share-payload edge cases, the engine benchmark, the print packet contents, UX helpers, and rendered audit results.
+- `npm run bench` prints the local audit-engine and floor-plan render timings, including a dense-hall layout, so the editor's hot paths can be re-measured after a change.
 - `npm run build` runs `tsc --noEmit` and outputs the static bundle to `dist/`.
 
 ## Build Period

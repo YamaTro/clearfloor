@@ -102,6 +102,7 @@ export interface OutletLoad {
 
 export interface AuditResult {
   issues: AuditIssue[];
-  reachableCells: Set<string>;
+  /** Row-major reach grid: one byte per room cell, 1 where the modeled wheelchair route reaches it. */
+  reachableCells: Uint8Array;
   outletLoads: OutletLoad[];
 }

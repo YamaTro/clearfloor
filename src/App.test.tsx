@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App, { AuditGuideModal } from './App';
+import { venueChecklist } from './lib/packet';
 import { presetA, presetC } from './lib/presets';
 import { encodeLayoutToHash, moveSolid, reassignApplianceOutlet } from './lib/state';
 import { ruleCodes } from './lib/types';
@@ -72,10 +73,10 @@ describe('shared layouts and setup packets', () => {
     expect(packet).toContain('<h2>Safety Audit (0 modeled issues)</h2>');
     expect(packet).toContain('<h2 id="booth-directory-heading">Booth Directory</h2><table aria-labelledby="booth-directory-heading">');
     expect(packet).toContain('<h2 id="outlet-load-table-heading">Outlet Load Table (120 V)</h2><table aria-labelledby="outlet-load-table-heading">');
-    expect(packet).toContain('<tr><td>Book &amp; Zine Swap</td><td>Info</td><td>4.5, 3.0</td><td>2.0 × 3.0</td><td>South</td><td>None</td></tr>');
-    expect(packet).toContain('<tr><td>Hot Tea &amp; Cocoa</td><td>Food</td><td>17.0, 5.5</td><td>3.0 × 2.0</td><td>West</td><td>Kettle (1200 W → Outlet C)</td></tr>');
-    expect(packet).toContain('<tr><td>Outlet B</td><td>E wall (8.0 m)</td><td>Takoyaki Griddle: Griddle (1000 W)</td><td>1000 W / 1800 W (55.6%)</td>');
-    expect(packet).toContain('<tr><td>Outlet C</td><td>E wall (6.0 m)</td><td>Hot Tea &amp; Cocoa: Kettle (1200 W)</td><td>1200 W / 1200 W (100.0%)</td><td><span class="load-badge amber">');
+    expect(packet).toContain('<tr><td>Book &amp; Zine Swap</td><td>Info</td><td>4.5, 3.0</td><td class="nowrap">2.0 × 3.0</td><td>South</td><td>None</td></tr>');
+    expect(packet).toContain('<tr><td>Hot Tea &amp; Cocoa</td><td>Food</td><td>17.0, 5.5</td><td class="nowrap">3.0 × 2.0</td><td>West</td><td>Kettle (1200 W → Outlet C)</td></tr>');
+    expect(packet).toContain('<tr><td>Outlet B</td><td class="nowrap">E wall (8.0 m)</td><td>Takoyaki Griddle: Griddle (1000 W)</td><td>1000 W / 1800 W (55.6%)</td>');
+    expect(packet).toContain('<tr><td>Outlet C</td><td class="nowrap">E wall (6.0 m)</td><td>Hot Tea &amp; Cocoa: Kettle (1200 W)</td><td>1200 W / 1200 W (100.0%)</td><td><span class="load-badge amber">');
     expect(packet).toContain('High load');
   });
 
@@ -180,7 +181,7 @@ describe('print packet data', () => {
     const blankPacket = renderApp(encodeLayoutToHash(presetC())).split('<section class="print-packet"')[1];
 
     expect(blankPacket).toContain('<tr><td colSpan="6">No booths in this venue.</td></tr>');
-    expect(blankPacket).toContain('<tr><td>Outlet West</td><td>W wall (5.0 m)</td><td>Unused</td><td>0 W / 1500 W (0.0%)</td>');
+    expect(blankPacket).toContain('<tr><td>Outlet West</td><td class="nowrap">W wall (5.0 m)</td><td>Unused</td><td>0 W / 1500 W (0.0%)</td>');
 
     const noOutlets = { ...presetC(), outlets: [] };
     const noOutletPacket = renderApp(encodeLayoutToHash(noOutlets)).split('<section class="print-packet"')[1];
@@ -200,5 +201,45 @@ describe('audit guide accuracy', () => {
 
     expect(ruleCodes).toHaveLength(6);
     expect(guide).toContain('ClearFloor runs six modeled checks locally in your browser as the layout changes.');
+  });
+});
+
+describe('print packet completeness for a venue manager', () => {
+  it('prints the doors and fixed fixtures the venue has to find on site', () => {
+    const packet = renderApp().split('<section class="print-packet"')[1];
+
+    expect(packet).toContain('<h2 id="fixture-table-heading">Doors and Fixed Fixtures</h2>');
+    expect(packet).toContain('<td>Main Entrance</td><td>Door</td><td>S wall (9.0 m)</td><td class="nowrap">1.5 m wide</td>');
+    expect(packet).toContain('<td>North Fire Exit</td><td>Door</td><td>N wall (8.0 m)</td>');
+    expect(packet).toContain('<td>Bleacher Stack</td><td>Fixed fixture</td><td>0.0, 5.0 m</td><td class="nowrap">3.0 × 1.0 m</td>');
+  });
+
+  it('prints an unticked venue sign-off checklist with one box per item', () => {
+    const packet = renderApp().split('<section class="print-packet"')[1];
+
+    expect(packet).toContain('<h2 id="venue-checklist-heading">Venue Sign-off Checklist</h2>');
+    expect(packet).toContain('ClearFloor models the layout only.');
+    expect(packet.match(/class="check-box"/g)).toHaveLength(venueChecklist.length);
+    expect(packet).toContain('Confirmed by (name)');
+    for (const item of venueChecklist) expect(packet).toContain(item.label);
+  });
+
+  it('prints the model assumptions and the limits of the checks', () => {
+    const packet = renderApp().split('<section class="print-packet"')[1];
+
+    expect(packet).toContain('<h2 id="assumptions-heading">Model Assumptions and Limits</h2>');
+    expect(packet).toContain('What the model assumes');
+    expect(packet).toContain('What this packet does not establish');
+    expect(packet).toContain('This packet is a planning aid. It is not a code-compliance check, a permit, or a safety sign-off.');
+    expect(packet).toContain('The floor is a 0.5 m grid');
+  });
+
+  it('dates the packet and makes no safety sign-off claim', () => {
+    const packet = renderApp().split('<section class="print-packet"')[1];
+
+    expect(packet).toMatch(/Generated \d{4}-\d{2}-\d{2}/);
+    expect(packet).not.toContain('100% Safe');
+    expect(packet).not.toContain('safety certified');
+    expect(packet).not.toContain('code-compliant');
   });
 });

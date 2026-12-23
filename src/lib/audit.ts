@@ -268,13 +268,6 @@ export function auditLayout(layout: Layout): AuditResult {
   const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < widthCells && y < heightCells;
   const isOpen = (x: number, y: number) => inBounds(x, y) && solidGrid[y * widthCells + x] === 0;
   const { reachGrid, visited, footprintWidth, footprintHeight } = wheelchairReach(layout, solidGrid);
-  const reachableCells = new Set<string>();
-  for (let y = 0; y < heightCells; y++) {
-    const row = y * widthCells;
-    for (let x = 0; x < widthCells; x++) {
-      if (reachGrid[row + x]) reachableCells.add(cellKey(x, y));
-    }
-  }
   const issues: AuditIssue[] = [];
   const addIssue = (ruleCode: AuditIssue['ruleCode'], severity: AuditIssue['severity'], title: string,
     message: string, targetIds: string[], cells: Cell[] = []) => {
@@ -387,5 +380,22 @@ export function auditLayout(layout: Layout): AuditResult {
     return compare(a.id, b.id);
   });
 
-  return { issues, reachableCells, outletLoads };
+  return { issues, reachableCells: reachGrid, outletLoads };
+}
+
+/**
+ * Whether the modeled 1.5 m wheelchair route reaches a cell. The reach grid holds one
+ * byte per room cell, so this is an index lookup instead of a string key search.
+ */
+export function isReachable(layout: Layout, audit: AuditResult, x: number, y: number): boolean {
+  const { widthCells, heightCells } = layout.room;
+  if (x < 0 || y < 0 || x >= widthCells || y >= heightCells) return false;
+  return audit.reachableCells[y * widthCells + x] === 1;
+}
+
+/** How many cells the modeled wheelchair route reaches. */
+export function reachableCellCount(audit: AuditResult): number {
+  let count = 0;
+  for (const cell of audit.reachableCells) if (cell === 1) count += 1;
+  return count;
 }

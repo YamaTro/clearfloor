@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
 import { CategorySwatch, FloorPlan, solidName } from './FloorPlan';
 import type { Solid } from './FloorPlan';
 import { auditLayout, canPlace, formatLoadPercent } from './lib/audit';
 import { presetA, presets } from './lib/presets';
-import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, encodeLayoutToHash,
+import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, editorLayout, encodeLayoutToHash,
   exportLayoutToJson, historyReducer, importLayoutFromJson, isValidBreakerAmps, maxBreakerAmps,
   maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
   minRoomWidthCells, moveSolid,
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
+import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Cell, Layout, OutletLoad, Rect, Voltage } from './lib/types';
 import { canZoomIn, canZoomOut, defaultZoomLevel, facingLabel, isEditableElement,
@@ -285,7 +286,11 @@ export function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () 
   );
 }
 
-function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: {
+/**
+ * The packet is memoized and rendered from the committed layout, so a live drag preview
+ * never re-renders this hidden second copy of the floor plan.
+ */
+const PrintPacket = memo(function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: {
   layout: Layout;
   audit: AuditResult;
   summary: string;
@@ -305,6 +310,8 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
   const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
   const outletById = new Map(layout.outlets.map(outlet => [outlet.id, outlet]));
   const boothById = new Map(layout.booths.map(booth => [booth.id, booth]));
+  const fixtureRows = packetFixtureRows(layout, audit);
+  const generatedOn = new Date().toISOString().slice(0, 10);
 
   return (
     <div className={`print-shell${isPreview ? ' is-preview' : ''}`}
@@ -332,7 +339,7 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
             <p className="print-kicker">ClearFloor — Event Setup Packet</p>
             <h1>{layout.title}</h1>
             <p className="print-meta">
-              Room {roomWidthM} × {roomHeightM} m (0.5 m grid) • {layout.room.voltage} V / {layout.room.defaultBreakerAmps} A default breaker • {layout.booths.length} booths, {layout.outlets.length} outlets
+              Room {roomWidthM} × {roomHeightM} m (0.5 m grid) • {layout.room.voltage} V / {layout.room.defaultBreakerAmps} A default breaker • {layout.booths.length} booths, {layout.outlets.length} outlets • Generated {generatedOn}
             </p>
           </div>
           <div className={`print-status ${audit.issues.length ? 'has-issues' : 'all-clear'}`}>
@@ -375,7 +382,7 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
                     <td>{booth.name}</td>
                     <td>{booth.category}</td>
                     <td>{(booth.x * .5).toFixed(1)}, {(booth.y * .5).toFixed(1)}</td>
-                    <td>{(booth.widthCells * .5).toFixed(1)} × {(booth.heightCells * .5).toFixed(1)}</td>
+                    <td className="nowrap">{(booth.widthCells * .5).toFixed(1)} × {(booth.heightCells * .5).toFixed(1)}</td>
                     <td>{facingLabel(booth.rotationDeg)}</td>
                     <td>{powerText}</td>
                   </tr>
@@ -408,7 +415,7 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
                 return (
                   <tr key={load.outletId}>
                     <td>{outlet.label}</td>
-                    <td>{outlet.wall} wall ({(outlet.offsetCells * .5).toFixed(1)} m)</td>
+                    <td className="nowrap">{outlet.wall} wall ({(outlet.offsetCells * .5).toFixed(1)} m)</td>
                     <td>{appSummary}</td>
                     <td>{formatLoad(load)}</td>
                     <td>
@@ -423,10 +430,72 @@ function PrintPacket({ layout, audit, summary, showReach, isPreview, onClose }: 
             </tbody>
           </table>
         </section>
+
+        <section className="print-section">
+          <h2 id="fixture-table-heading">Doors and Fixed Fixtures</h2>
+          <table aria-labelledby="fixture-table-heading">
+            <thead>
+              <tr>
+                <th scope="col">Item</th>
+                <th scope="col">Type</th>
+                <th scope="col">Location</th>
+                <th scope="col">Size</th>
+                <th scope="col">Modeled note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fixtureRows.map(row => (
+                <tr key={row.id}>
+                  <td>{row.label}</td>
+                  <td>{row.kind}</td>
+                  <td>{row.location}</td>
+                  <td className="nowrap">{row.size}</td>
+                  <td>{row.note}</td>
+                </tr>
+              ))}
+              {!fixtureRows.length && <tr><td colSpan={5}>No doors or fixed fixtures in this venue.</td></tr>}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="print-section">
+          <h2 id="venue-checklist-heading">Venue Sign-off Checklist</h2>
+          <p className="muted">
+            ClearFloor models the layout only. These checks have to be made on site by venue staff
+            before doors open. Tick each one on the printed copy.
+          </p>
+          <ul className="checklist" aria-labelledby="venue-checklist-heading">
+            {venueChecklist.map(item => (
+              <li key={item.id}>
+                <span className="check-box" aria-hidden="true" />
+                <span className="check-text">
+                  <strong>{item.label}</strong>
+                  <span className="check-hint">{item.hint}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="signoff-line">
+            <span>Confirmed by (name)</span>
+            <span>Date</span>
+          </p>
+        </section>
+
+        <section className="print-section">
+          <h2 id="assumptions-heading">Model Assumptions and Limits</h2>
+          <h3>What the model assumes</h3>
+          <ul className="assumptions">
+            {modelAssumptions.map(item => <li key={item}>{item}</li>)}
+          </ul>
+          <h3>What this packet does not establish</h3>
+          <ul className="assumptions limits">
+            {modelLimits.map(item => <li key={item}>{item}</li>)}
+          </ul>
+        </section>
       </section>
     </div>
   );
-}
+});
 
 export default function App() {
   const [initial] = useState(initialLayout);
@@ -450,8 +519,11 @@ export default function App() {
   const auditGuideOpenerRef = useRef<HTMLButtonElement | null>(null);
   const drag = useRef<Drag | null>(null);
   const committed = history.present;
-  const layout = useMemo(() => preview ? updateSolid(committed, preview.valid) : committed, [committed, preview]);
-  const audit = useMemo(() => auditLayout(layout), [layout]);
+  const layout = useMemo(() => editorLayout(committed, preview), [committed, preview]);
+  // The committed audit is computed once per committed change. The editor follows the drag
+  // preview, while the printed packet always describes the committed layout.
+  const committedAudit = useMemo(() => auditLayout(committed), [committed]);
+  const audit = useMemo(() => (preview ? auditLayout(layout) : committedAudit), [preview, layout, committedAudit]);
   const selectedBooth = layout.booths.find(booth => booth.id === selectedId);
   const selectedObstacle = layout.obstacles.find(obstacle => obstacle.id === selectedId);
   const selectedSolid = selectedBooth ?? selectedObstacle;
@@ -464,7 +536,8 @@ export default function App() {
   const isZoomed = zoom > defaultZoomLevel;
   const hasErrors = audit.issues.some(issue => issue.severity === 'error');
   const hasWarnings = audit.issues.some(issue => issue.severity === 'warning');
-  const summary = `${audit.issues.length} modeled ${audit.issues.length === 1 ? 'issue' : 'issues'}`;
+  const summary = issueSummary(audit);
+  const packetSummary = issueSummary(committedAudit);
 
   function edit(update: (current: Layout) => Layout) {
     dispatch({ type: 'edit', update });
@@ -750,10 +823,10 @@ export default function App() {
     setPrintPreviewOpen(true);
   }
 
-  function closePrintPreview() {
+  const closePrintPreview = useCallback(() => {
     setPrintPreviewOpen(false);
     window.requestAnimationFrame(() => printButtonRef.current?.focus());
-  }
+  }, []);
 
   // Restore shared layout when a #l=... link is pasted or navigated in an already-open tab.
   const hashChangeRef = useRef<() => void>(() => {});
@@ -1187,9 +1260,9 @@ export default function App() {
       </div>
       <AuditGuideModal open={auditGuideOpen} onClose={closeAuditGuide} />
       <PrintPacket
-        layout={layout}
-        audit={audit}
-        summary={summary}
+        layout={committed}
+        audit={committedAudit}
+        summary={packetSummary}
         showReach={showReach}
         isPreview={printPreviewOpen}
         onClose={closePrintPreview}

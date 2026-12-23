@@ -230,6 +230,19 @@ export function updateSolid(layout: Layout, solid: Solid): Layout {
   return { ...layout, obstacles: layout.obstacles.map(obstacle => obstacle.id === solid.id ? solid : obstacle) };
 }
 
+export interface DragPreview {
+  valid: Solid;
+  invalid: Solid | null;
+}
+
+/**
+ * The layout the editor draws. A drag preview is a transient editor state, so the
+ * printed packet keeps describing the committed layout instead of the preview.
+ */
+export function editorLayout(committed: Layout, preview: DragPreview | null): Layout {
+  return preview ? updateSolid(committed, preview.valid) : committed;
+}
+
 export function clampPosition(rect: Rect, layout: Layout, x: number, y: number): Cell {
   return {
     x: Math.max(0, Math.min(Math.round(x), layout.room.widthCells - rect.widthCells)),

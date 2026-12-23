@@ -133,13 +133,14 @@ function SolidDrawing({ solid, issueSeverity, textureId }: {
   );
 }
 
-function reachPath(layout: Layout, reachable: Set<string>): string {
+function reachPath(layout: Layout, reachable: Uint8Array): string {
   const { widthCells, heightCells } = layout.room;
   const runs: string[] = [];
   for (let y = 0; y < heightCells; y++) {
     let start = -1;
+    const row = y * widthCells;
     for (let x = 0; x <= widthCells; x++) {
-      if (x < widthCells && reachable.has(cellKey(x, y))) {
+      if (x < widthCells && reachable[row + x] === 1) {
         if (start === -1) start = x;
       } else if (start !== -1) {
         runs.push(`M${start} ${y}h${x - start}v1H${start}Z`);

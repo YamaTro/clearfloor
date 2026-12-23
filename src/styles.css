@@ -638,7 +638,31 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .print-section { margin-top: .85rem; }
 .print-section h2 { margin-bottom: .4rem; font-size: 1rem; color: #122f3a; }
 .print-packet table { border-collapse: collapse; width: 100%; text-align: left; font-size: .8rem; }
-.print-packet th, .print-packet td { border: 1px solid #9eb2b0; padding: .34rem .45rem; vertical-align: top; overflow-wrap: anywhere; }
+.print-packet th, .print-packet td { border: 1px solid #9eb2b0; padding: .34rem .45rem; vertical-align: top; overflow-wrap: break-word; }
+.print-packet td.nowrap { white-space: nowrap; }
+.print-packet .checklist { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .32rem; }
+.print-packet .checklist li { display: flex; gap: .5rem; align-items: flex-start; }
+.print-packet .check-box {
+  flex: 0 0 auto;
+  inline-size: .74rem;
+  block-size: .74rem;
+  border: 1.5px solid #4c6a6f;
+  border-radius: 2px;
+  background: #fff;
+  margin-top: .2rem;
+}
+.print-packet .check-text { display: grid; gap: .08rem; }
+.print-packet .check-hint { font-size: .74rem; color: #435c63; }
+.print-packet .signoff-line { display: flex; gap: 1.2rem; margin-top: .75rem; }
+.print-packet .signoff-line span {
+  flex: 1;
+  border-bottom: 1px solid #8fa5a4;
+  padding-bottom: .14rem;
+  font-size: .76rem;
+  color: #435c63;
+}
+.print-packet .assumptions { margin: .28rem 0 .5rem; padding-left: 1.15rem; font-size: .8rem; }
+.print-packet .assumptions li { margin-bottom: .16rem; }
 .print-packet th { background: #edf4f3; font-weight: 700; }
 
 @media (max-width: 1030px) {
@@ -730,4 +754,12 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   .print-packet table { border-collapse: collapse; width: 100%; text-align: left; font-size: 8.5pt; }
   .print-packet th, .print-packet td { border: 1px solid #777; padding: 1.4mm 2mm; }
   .print-packet tr, .print-packet li { break-inside: avoid; }
+  .print-packet thead { display: table-header-group; }
+  .print-packet .checklist { gap: 1.4mm; margin-top: 2mm; }
+  .print-packet .check-box { inline-size: 3.4mm; block-size: 3.4mm; border-width: .35mm; margin-top: .3mm; }
+  .print-packet .check-hint { font-size: 7.5pt; }
+  .print-packet .signoff-line { margin-top: 3mm; }
+  .print-packet .signoff-line span { font-size: 8pt; }
+  .print-packet .assumptions { font-size: 8.5pt; margin: 1mm 0 2mm; }
+  .print-packet .assumptions li { margin-bottom: .6mm; }
 }
