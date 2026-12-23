@@ -231,6 +231,17 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .reachable-dot { fill: #197455; fill-opacity: .55; }
 
 .solid, .solid-shape { touch-action: none; }
+/*
+  Chromium ignores touch-action on SVG child elements, so the editor cancels the
+  touchstart on draggable items instead (see isDraggableSolidTarget).
+*/
+.solid-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+}
 .solid { cursor: grab; outline: none; }
 .solid:active { cursor: grabbing; }
 .food { --solid-fill: #fbd9a1; --solid-edge: #8d510b; }
@@ -281,7 +292,17 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .door-hatch { stroke: var(--mark); stroke-width: .095; opacity: .49; }
 .door-zone { stroke: var(--mark); stroke-width: .075; stroke-dasharray: .22 .12; }
 .door-edge { stroke: var(--mark); stroke-width: .21; }
-.door-edge-hit { fill: none; stroke: transparent; stroke-width: 1.1; pointer-events: stroke; }
+/*
+  Door, outlet and booth hit areas are sized in CSS pixels, not in room cells, so a
+  marker on a 320 px phone screen stays at least a 24 px touch target.
+*/
+.door-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 24;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+}
 .door.interactive .door-zone { pointer-events: all; }
 .door.interactive:hover .door-edge { stroke-width: .27; }
 .door.interactive:hover .door-zone { stroke-width: .12; }
@@ -294,14 +315,21 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 .door.interactive:focus-visible .door-edge { stroke: #004e47; stroke-width: .29; }
 .wall-label { fill: var(--mark); font-size: .42px; font-weight: 720; }
 .outlet { --mark: #315d83; }
-.outlet-hit { fill: transparent; stroke: none; pointer-events: all; }
+.outlet-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+}
+.outlet-halo { fill: none; stroke: none; pointer-events: none; }
 .outlet-dot { fill: var(--mark); stroke: #fff; stroke-width: .08; }
 .outlet-error { --mark: var(--danger); }
 .outlet-warning { --mark: var(--warning); }
 .outlet-ring { fill: none; stroke: var(--mark); stroke-width: .09; stroke-dasharray: .15 .09; }
 .outlet.interactive:hover .outlet-dot { stroke-width: .14; }
-.outlet.interactive:hover .outlet-hit { stroke: var(--mark); stroke-opacity: .35; stroke-width: .08; }
-.outlet.interactive:focus-visible .outlet-hit {
+.outlet.interactive:hover .outlet-halo { stroke: var(--mark); stroke-opacity: .35; stroke-width: .08; }
+.outlet.interactive:focus-visible .outlet-halo {
   stroke: #004e47;
   stroke-opacity: 1;
   stroke-width: 2px;
@@ -642,7 +670,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
 }
 .floor-svg-print { max-height: 430px; }
 .compact-legend { padding: .45rem .3rem .1rem; font-size: .7rem; gap: .25rem .65rem; }
-.print-section { margin-top: .85rem; }
+.print-section { margin-top: .85rem; overflow-x: auto; }
 .print-section h2 { margin-bottom: .4rem; font-size: 1rem; color: #122f3a; }
 .print-packet table { border-collapse: collapse; width: 100%; text-align: left; font-size: .8rem; }
 .print-packet th, .print-packet td { border: 1px solid #9eb2b0; padding: .34rem .45rem; vertical-align: top; overflow-wrap: break-word; }
@@ -690,7 +718,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   .floor-svg { max-height: 68vh; }
   .floor-svg-zoomed { max-height: none; }
   .plan-surface.is-zoomed { max-height: 68vh; }
-  button { min-block-size: 40px; }
+  button, input:not([type="file"]), select { min-block-size: 40px; }
   /* The class rule above is more specific than the mobile `button` rule. */
   .text-link-button { min-block-size: 40px; }
   .print-header { flex-direction: column; }
@@ -753,7 +781,7 @@ h3 { font-size: .91rem; letter-spacing: -.015em; }
   }
   .floor-svg-print { width: 100%; height: auto; max-height: 108mm; }
   .compact-legend { font-size: 7.5pt; padding-top: 2mm; color: #222; }
-  .print-section { margin-top: 4.5mm; }
+  .print-section { margin-top: 4.5mm; overflow: visible; }
   .print-section h2 { margin: 0 0 2mm; font-size: 11pt; break-after: avoid; }
   .print-packet .issue-list { margin-top: 1.5mm; }
   .print-packet .issue-entry { background: #fff; border-color: #888; padding: 2mm 2.5mm; }

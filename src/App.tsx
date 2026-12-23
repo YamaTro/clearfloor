@@ -13,7 +13,7 @@ import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueCh
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage } from './lib/types';
 import { addAnnouncement, canZoomIn, canZoomOut, defaultZoomLevel, deleteAnnouncement, facingLabel, historyAnnouncement,
-  isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, moveAnnouncement,
+  holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, moveAnnouncement,
   markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut, rotateAnnouncement,
   selectionAnnouncement, severityLabel, stepZoom, wrapDialogTab } from './lib/ux';
 import type { ZoomLevel } from './lib/ux';
@@ -955,6 +955,20 @@ export default function App() {
   useEffect(() => {
     if (introFocusToken > 0) introHeadingRef.current?.focus();
   }, [introFocusToken]);
+
+  /**
+   * Chromium ignores touch-action on SVG child elements, so a swipe that starts on a
+   * booth is turned into a page pan and the pointer stream is cancelled before the
+   * drag can finish. Cancelling the touchstart for draggable items keeps the gesture
+   * with the editor; a swipe on empty floor still scrolls the page, or pans a zoomed plan.
+   */
+  useEffect(() => {
+    const svg = planRef.current;
+    if (!svg) return;
+    const onTouchStart = (event: TouchEvent) => holdDragGesture(event);
+    svg.addEventListener('touchstart', onTouchStart, { passive: false });
+    return () => svg.removeEventListener('touchstart', onTouchStart);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => shortcutHandlerRef.current(event);

@@ -334,6 +334,10 @@ export function FloorPlan(props: Props) {
               if (event.detail === 0) onSelect?.(solid.id);
             }}>
             <title>{label}</title>
+            {!readOnly && (
+              <rect className="solid-hit" x={solid.x} y={solid.y}
+                width={solid.widthCells} height={solid.heightCells} rx={0.11} />
+            )}
             <SolidDrawing solid={solid} issueSeverity={severity} textureId={`${patternId}-cat-${style}`} />
           </g>
         );
@@ -383,6 +387,7 @@ export function FloorPlan(props: Props) {
               if (event.detail === 0) onSelect?.(outlet.id);
             }}>
             <title>{readOnly ? statusTitle : outletLabel}</title>
+            {!readOnly && <circle className="outlet-halo" cx={x} cy={y} r=".75" />}
             {!readOnly && <circle className="outlet-hit" cx={x} cy={y} r=".75" />}
             {hasIssue && <circle className="outlet-ring" cx={x} cy={y} r=".36" />}
             <circle className="outlet-dot" cx={x} cy={y} r=".2" />

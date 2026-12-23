@@ -55,6 +55,34 @@ export function isPrimarySelectionPointer(event: {
   return event.isPrimary && (event.pointerType !== 'mouse' || event.button === 0);
 }
 
+/**
+ * Whether a touch that landed on this element belongs to a draggable plan item.
+ *
+ * Chromium ignores touch-action on SVG child elements, so a swipe that starts on a
+ * booth is turned into a page pan and the pointer stream is cancelled before the
+ * drag can finish. The editor therefore cancels the touchstart itself for the
+ * draggable items, and swipes on empty floor still scroll the page or pan a
+ * zoomed plan.
+ */
+export function isDraggableSolidTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const element = target as { closest?: (selector: string) => unknown };
+  if (typeof element.closest !== 'function') return false;
+  return Boolean(element.closest('.solid'));
+}
+
+/**
+ * Keep a touch that starts on a draggable plan item from turning into a page pan.
+ *
+ * Chromium ignores touch-action on SVG child elements, so without this the browser
+ * starts scrolling as soon as the finger moves and cancels the pointer stream, and
+ * the booth never moves. Swipes on empty floor are left alone, so the page still
+ * scrolls and a zoomed plan still pans.
+ */
+export function holdDragGesture(event: { target: EventTarget | null; preventDefault: () => void }): void {
+  if (isDraggableSolidTarget(event.target)) event.preventDefault();
+}
+
 export function isSelectionActivationKey(key: string): boolean {
   return key === 'Enter' || key === ' ';
 }
