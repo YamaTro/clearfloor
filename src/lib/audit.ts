@@ -1,4 +1,4 @@
-import { ruleCodes } from './types';
+import { rotations, ruleCodes } from './types';
 import type {
   AuditIssue, AuditResult, Booth, Cell, Door, Layout, LoadBand, Outlet, Rect, Room,
 } from './types';
@@ -80,6 +80,33 @@ export function exitZoneFitsFootprint(room: Room, door: Door): boolean {
   return zone.widthCells >= clearance && zone.heightCells >= clearance;
 }
 
+/**
+ * Whether the fire-exit opening itself is wide enough for the modeled footprint. A zone can
+ * also fail to fit because the room is too shallow for the 3-cell deep zone, and the two
+ * problems are fixed in different ways.
+ */
+export function exitOpeningFitsFootprint(door: Door): boolean {
+  return door.widthCells >= clearance;
+}
+
+/**
+ * Why a fire-exit clear zone cannot hold the modeled 1.5 m footprint. The opening can be
+ * narrower than the footprint, or the room can be too shallow for the 3-cell deep zone.
+ * The two read very differently to a venue manager, so the reason names the dimension.
+ */
+function tooNarrowReason(room: Room, door: Door): string {
+  const zone = doorClearZone(room, door);
+  // On a north or south wall the opening runs across the zone, so the zone is as wide as
+  // the opening and 3 cells deep. On an east or west wall it is the other way round.
+  const alongNorthSouth = door.wall === 'N' || door.wall === 'S';
+  const openingCells = alongNorthSouth ? zone.widthCells : zone.heightCells;
+  if (openingCells < clearance) {
+    return `is ${(door.widthCells * room.cellSizeMeters).toFixed(1)} m wide, so no 1.5 m wheelchair footprint fits its clear zone`;
+  }
+  const depthCells = alongNorthSouth ? zone.heightCells : zone.widthCells;
+  return `has a clear zone only ${(depthCells * room.cellSizeMeters).toFixed(1)} m deep, so no 1.5 m wheelchair footprint fits it`;
+}
+
 export function outletPoint(room: Room, outlet: Outlet): Cell {
   const offset = outlet.offsetCells + 0.5;
   switch (outlet.wall) {
@@ -92,7 +119,10 @@ export function outletPoint(room: Room, outlet: Outlet): Cell {
 
 function boothFront(booth: Booth): Cell[] {
   const { x, y, widthCells, heightCells, rotationDeg } = booth;
-  switch (rotationDeg) {
+  // A layout that never went through validateLayout can carry a rotation the model does not
+  // know. Treating it as the unrotated front keeps the audit running instead of throwing.
+  const rotation = rotations.includes(rotationDeg) ? rotationDeg : 0;
+  switch (rotation) {
     case 0: return rectCells({ x, y: y + heightCells, widthCells, heightCells: 1 });
     case 90: return rectCells({ x: x + widthCells, y, widthCells: 1, heightCells });
     case 180: return rectCells({ x, y: y - 1, widthCells, heightCells: 1 });
@@ -323,7 +353,9 @@ export function auditLayout(layout: Layout): AuditResult {
   for (const door of doors) {
     if (door.kind !== 'fire_exit') continue;
     const zone = doorClearZone(room, door);
-    const cells = rectCells(zone);
+    // A clear zone that runs past the room wall has cells outside the plan. Only a cell
+    // inside the room can hold a solid, and only those cells are drawn on the plan.
+    const cells = rectCells(zone).filter(cell => inBounds(cell.x, cell.y));
     const occupied = cells.some(cell => !isOpen(cell.x, cell.y));
     // A clear zone narrower than the modeled 1.5 m footprint can never hold one, so that exit is
     // reported as too narrow instead of as blocked or unreachable.
@@ -332,7 +364,7 @@ export function auditLayout(layout: Layout): AuditResult {
       const reason = occupied
         ? 'has a solid in its clear zone'
         : tooNarrow
-          ? `is ${(door.widthCells * room.cellSizeMeters).toFixed(1)} m wide, so no 1.5 m wheelchair footprint fits its clear zone`
+          ? tooNarrowReason(room, door)
           : 'has no reachable wheelchair footprint in its clear zone';
       const title = tooNarrow && !occupied ? 'Fire exit is too narrow' : 'Fire exit is blocked';
       addIssue('EXIT_BLOCKED', 'error', title, `${door.label} ${reason}.`, [door.id], cells);

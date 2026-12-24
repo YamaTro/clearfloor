@@ -223,6 +223,26 @@ describe('color-vision labels and issue fix guidance', () => {
     expect(issueFixHint(blocked, exitLayout)).toContain('Storage Crate');
     expect(issueFixHint(blocked, exitLayout)).toContain('North Fire Exit');
 
+    // A narrow exit is fixed by widening the opening; a room too shallow for the 3-cell
+    // clear zone is not, so the hint must name the room and not the door width.
+    const narrowExit = presetC();
+    narrowExit.doors = narrowExit.doors.map(door => door.kind === 'fire_exit' ? { ...door, widthCells: 2 } : door);
+    const [narrow] = auditLayout(narrowExit).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(narrow).toBeDefined();
+    expect(issueFixHint(narrow!, narrowExit)).toContain('Widen');
+
+    const shallowRoom = presetC();
+    shallowRoom.room = { ...shallowRoom.room, heightCells: 2 };
+    shallowRoom.booths = [];
+    shallowRoom.obstacles = [];
+    shallowRoom.outlets = [];
+    shallowRoom.doors = [
+      { id: 'exit', label: 'North Fire Exit', kind: 'fire_exit', wall: 'N', offsetCells: 2, widthCells: 3 },
+    ];
+    const [shallow] = auditLayout(shallowRoom).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(shallow).toBeDefined();
+    expect(issueFixHint(shallow!, shallowRoom)).toContain('too shallow');
+
     const wallBooth = presetC();
     wallBooth.booths = [
       { id: 'facing-wall', name: 'Wall Desk', category: 'Info', x: 4, y: 0, widthCells: 4, heightCells: 4, rotationDeg: 180 },

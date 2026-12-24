@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { canPlace, doorClearZone, exitZoneFitsFootprint, outletPoint } from './audit';
+import { canPlace, doorClearZone, exitOpeningFitsFootprint, exitZoneFitsFootprint, outletPoint } from './audit';
 import type { AuditIssue, Booth, Door, Layout, LoadBand, Obstacle, Outlet } from './types';
 
 export const zoomLevels = [100, 150, 200, 300] as const;
@@ -442,9 +442,13 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
         const blockerName = 'name' in blocker ? blocker.name : blocker.label;
         return `Move ${blockerName} completely out of ${door.label}'s 1.5 m × 1.5 m clear zone.`;
       }
-      // A clear zone narrower than the modeled footprint can never hold one, so point at the width.
+      // A clear zone narrower than the modeled footprint can never hold one. A narrow opening
+      // is fixed by widening the door; a room too shallow for the 3-cell deep zone is not.
       if (!exitZoneFitsFootprint(layout.room, door)) {
-        return `Widen ${door.label} to at least 1.5 m so a wheelchair footprint can fit its clear zone.`;
+        if (!exitOpeningFitsFootprint(door)) {
+          return `Widen ${door.label} to at least 1.5 m so a wheelchair footprint can fit its clear zone.`;
+        }
+        return `The room is too shallow for a 1.5 m deep clear zone at ${door.label}.`;
       }
       // Without an entrance there is no route to open, so do not point at a door that is absent.
       if (!layout.doors.some(item => item.kind === 'entrance')) {
