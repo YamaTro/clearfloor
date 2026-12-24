@@ -5,7 +5,7 @@ export function room(widthCells: number, heightCells: number): Room {
 }
 
 /**
- * A worst-case dense hall: the largest room the editor allows, packed with booths,
+ * A dense hall in the largest room the editor allows, packed with booths,
  * fixed obstacles, wall outlets and appliances that each need a cord check.
  */
 export function denseLayout(boothColumns: number, boothRows: number, applianceCount: number): Layout {
@@ -52,5 +52,17 @@ export function denseLayout(boothColumns: number, boothRows: number, applianceCo
     title: 'Dense Hall', presetId: 'bench',
     room: room(60, 40),
     booths, obstacles, doors, outlets, appliances,
+  };
+}
+
+/** Keep a three-cell aisle from the entrance to the exit through an otherwise dense hall. */
+export function denseLayoutWithAisle(): Layout {
+  const layout = denseLayout(10, 8, 40);
+  return {
+    ...layout,
+    title: 'Dense Hall with Aisle',
+    booths: layout.booths.map(booth => booth.x >= 30 ? { ...booth, x: booth.x + 1 } : booth),
+    obstacles: layout.obstacles.map(obstacle => ({ ...obstacle, x: 59, widthCells: 1 })),
+    doors: layout.doors.map(door => ({ ...door, offsetCells: 28 })),
   };
 }

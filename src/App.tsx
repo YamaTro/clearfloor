@@ -13,7 +13,7 @@ import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueCh
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage, Wall } from './lib/types';
 import { addAnnouncement, canZoomIn, canZoomOut, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement, facingLabel,
-  historyAnnouncement, holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol,
+  historyAnnouncement, holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHints, loadBandLabel, loadBandSymbol,
   moveAnnouncement, markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut,
   rotateAnnouncement, selectionAnnouncement, severityLabel, stepZoom, warningNotice, wrapDialogTab } from './lib/ux';
 import type { WarningKind, ZoomLevel } from './lib/ux';
@@ -150,10 +150,10 @@ function IssueList({ layout, issues, onSelect }: {
       </p>
     );
   }
+  const hints = issueFixHints(issues, layout);
   return (
     <ul className="issue-list">
-      {issues.map(issue => {
-        const hint = issueFixHint(issue, layout);
+      {issues.map((issue, index) => {
         const details = (
           <>
             <span className="issue-title">
@@ -165,7 +165,7 @@ function IssueList({ layout, issues, onSelect }: {
               {onSelect && <span className="issue-action-cue">Select in plan</span>}
             </span>
             <span className="issue-message">{issue.message}</span>
-            <span className="issue-fix"><strong>Fix:</strong> {hint}</span>
+            <span className="issue-fix"><strong>Fix:</strong> {hints[index]}</span>
           </>
         );
         return (

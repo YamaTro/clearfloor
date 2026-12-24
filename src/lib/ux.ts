@@ -394,6 +394,10 @@ function directionFromOther(movable: SolidItem, anchor: SolidItem) {
  * Produce a plain-language, actionable fix hint for any audit issue
  * using only generic rules and the current layout geometry.
  */
+export function issueFixHints(issues: AuditIssue[], layout: Layout): string[] {
+  return issues.map(issue => issueFixHint(issue, layout));
+}
+
 export function issueFixHint(issue: AuditIssue, layout: Layout): string {
   const step = layout.room.cellSizeMeters;
 

@@ -8,8 +8,8 @@ import { denseLayout } from './layouts';
 declare const process: { version: string };
 
 /**
- * Render-path probe. The editor re-renders the plan on every pointer move, so the
- * cost of producing one floor plan bounds the drag frame budget.
+ * Static markup probe for the floor plan. This exercises React's server renderer
+ * without a browser, mounted DOM, React reconciliation, or paint.
  *
  * Run with: npm run bench
  */
