@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import App, { AuditGuideModal } from './App';
+import App, { AuditGuideModal, noSpaceNotice, roomResizeNotice, rotateBlockedNotice } from './App';
 import { venueChecklist } from './lib/packet';
 import { presetA, presetC } from './lib/presets';
 import { encodeLayoutToHash, moveSolid, reassignApplianceOutlet } from './lib/state';
@@ -335,5 +335,29 @@ describe('print packet completeness for a venue manager', () => {
     expect(packet).not.toContain('100% Safe');
     expect(packet).not.toContain('safety certified');
     expect(packet).not.toContain('code-compliant');
+  });
+});
+
+describe('refused-action notices', () => {
+  it('tags each refused action so the editor can clear it once that action succeeds', () => {
+    // A refusal that stays on screen after the action later succeeds would contradict
+    // the plan, so every refusal carries the kind of the action that raised it.
+    expect(roomResizeNotice('Cannot shrink below 20.0 m x 14.0 m.').warningKind).toBe('room-size');
+    expect(rotateBlockedNotice().warningKind).toBe('rotate-blocked');
+    expect(noSpaceNotice('booth').warningKind).toBe('no-space');
+  });
+
+  it('shows the reader the reason for each refusal', () => {
+    expect(roomResizeNotice('Cannot shrink below 20.0 m x 14.0 m.').message)
+      .toBe('Cannot shrink below 20.0 m x 14.0 m.');
+    expect(rotateBlockedNotice().message).toBe('Move the booth into open space before rotating it.');
+    expect(noSpaceNotice('booth').message).toBe('There is no open space for another booth.');
+    expect(noSpaceNotice('obstacle').message).toBe('There is no open space for another obstacle.');
+  });
+
+  it('marks every refusal as a warning, so it is announced as one', () => {
+    expect(roomResizeNotice('x').warning).toBe(true);
+    expect(rotateBlockedNotice().warning).toBe(true);
+    expect(noSpaceNotice('booth').warning).toBe(true);
   });
 });

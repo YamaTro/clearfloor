@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
 import {
-  addAnnouncement, canZoomIn, canZoomOut, clampZoom, defaultZoomLevel, deleteAnnouncement, doorAriaLabel, facingLabel,
-  historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey, issueFixHint,
-  loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel, outletReassignAnnouncement,
+  addAnnouncement, canZoomIn, canZoomOut, clampZoom, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement,
+  doorAriaLabel, facingLabel, historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey,
+  issueFixHint, loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel, outletReassignAnnouncement,
   presetAnnouncement, renameAnnouncement, resolveMarkerKey, resolveShortcut, rotateAnnouncement, selectionAnnouncement,
-  severityLabel, solidName, solidPlacement, stepZoom, wrapDialogTab, zoomLevels,
+  severityLabel, solidName, solidPlacement, stepZoom, warningNotice, wrapDialogTab, zoomLevels,
 } from './ux';
 
 const baseKey = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
@@ -415,5 +415,50 @@ describe('spoken feedback for editor actions', () => {
     expect(markerKeyFor(layout, 'north-exit')).toBe('door:north-exit');
     expect(markerKeyFor(layout, 'outlet-b')).toBe('outlet:outlet-b');
     expect(markerKeyFor(layout, 'missing')).toBeNull();
+  });
+});
+
+describe('editor notices', () => {
+  it('marks a refused action with the kind that raised it', () => {
+    const notice = warningNotice('room-size', 'Cannot shrink below 20.0 m x 14.0 m.');
+    expect(notice.warning).toBe(true);
+    expect(notice.warningKind).toBe('room-size');
+    expect(notice.message).toBe('Cannot shrink below 20.0 m x 14.0 m.');
+  });
+
+  it('clears a warning once the action that raised it succeeds', () => {
+    // A refused room resize used to stay on screen after a later, successful resize, so
+    // the editor showed "Cannot shrink below 20.0 m x 14.0 m" next to a 24 m wide room.
+    const warning = warningNotice('room-size', 'Cannot shrink below 20.0 m x 14.0 m.');
+    expect(clearResolvedWarning(warning, 'room-size')).toBeNull();
+  });
+
+  it('clears a rotation refusal once the booth rotates', () => {
+    const warning = warningNotice('rotate-blocked', 'Move the booth into open space before rotating it.');
+    expect(clearResolvedWarning(warning, 'rotate-blocked')).toBeNull();
+  });
+
+  it('clears a no-space refusal once an item is added', () => {
+    const warning = warningNotice('no-space', 'There is no open space for another booth.');
+    expect(clearResolvedWarning(warning, 'no-space')).toBeNull();
+  });
+
+  it('keeps a warning raised by a different action', () => {
+    const warning = warningNotice('no-space', 'There is no open space for another booth.');
+    expect(clearResolvedWarning(warning, 'room-size')).toBe(warning);
+  });
+
+  it('keeps a plain notice, because a notice is not a warning', () => {
+    const notice = { message: 'Share link copied.' };
+    expect(clearResolvedWarning(notice, 'room-size')).toBe(notice);
+  });
+
+  it('keeps a warning that no action can resolve', () => {
+    const warning = { message: 'This layout is too large for a share link.', warning: true };
+    expect(clearResolvedWarning(warning, 'room-size')).toBe(warning);
+  });
+
+  it('handles a missing notice', () => {
+    expect(clearResolvedWarning(null, 'room-size')).toBeNull();
   });
 });

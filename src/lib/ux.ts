@@ -508,3 +508,35 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
     }
   }
 }
+
+/**
+ * A warning the editor raises about an action it refused. The kind lets the editor clear
+ * the warning once that same action succeeds, so a notice never contradicts the plan.
+ */
+export type WarningKind = 'room-size' | 'rotate-blocked' | 'no-space';
+
+export interface Notice {
+  message: string;
+  link?: string;
+  warning?: boolean;
+  warningKind?: WarningKind;
+}
+
+/**
+ * The notice to show after an editor action was refused.
+ */
+export function warningNotice(kind: WarningKind, message: string): Notice {
+  return { message, warning: true, warningKind: kind };
+}
+
+/**
+ * The notice to keep once an action of this kind has succeeded.
+ *
+ * A warning the editor raised for an earlier attempt is cleared when that same action
+ * succeeds later: the plan has changed, so the old error no longer describes it. A
+ * warning raised by a different action, and any plain notice, is kept.
+ */
+export function clearResolvedWarning(notice: Notice | null, kind: WarningKind): Notice | null {
+  if (!notice || !notice.warning) return notice;
+  return notice.warningKind === kind ? null : notice;
+}

@@ -12,11 +12,28 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
 import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage } from './lib/types';
-import { addAnnouncement, canZoomIn, canZoomOut, defaultZoomLevel, deleteAnnouncement, facingLabel, historyAnnouncement,
-  holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol, moveAnnouncement,
-  markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut, rotateAnnouncement,
-  selectionAnnouncement, severityLabel, stepZoom, wrapDialogTab } from './lib/ux';
-import type { ZoomLevel } from './lib/ux';
+import { addAnnouncement, canZoomIn, canZoomOut, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement, facingLabel,
+  historyAnnouncement, holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol,
+  moveAnnouncement, markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut,
+  rotateAnnouncement, selectionAnnouncement, severityLabel, stepZoom, warningNotice, wrapDialogTab } from './lib/ux';
+import type { WarningKind, ZoomLevel } from './lib/ux';
+
+/**
+ * The notices the editor raises when it refuses an action. Each one carries the kind of
+ * the refused action, so the editor can clear it once that same action succeeds and the
+ * notice stops contradicting the plan.
+ */
+export function roomResizeNotice(error: string): Banner {
+  return warningNotice('room-size', error);
+}
+
+export function rotateBlockedNotice(): Banner {
+  return warningNotice('rotate-blocked', 'Move the booth into open space before rotating it.');
+}
+
+export function noSpaceNotice(kind: 'booth' | 'obstacle'): Banner {
+  return warningNotice('no-space', 'There is no open space for another ' + kind + '.');
+}
 
 const introStorageKey = 'clearfloor.introDismissed';
 
@@ -24,6 +41,8 @@ interface Banner {
   message: string;
   link?: string;
   warning?: boolean;
+  /** Which refused action raised the warning, so a later success of that action clears it. */
+  warningKind?: WarningKind;
 }
 
 interface Drag {
@@ -556,6 +575,16 @@ export default function App() {
   }
 
   /**
+   * Clear a warning the plan has resolved. A refused room resize, a refused rotation and
+   * a refused add each raise a warning; when that same action later succeeds the old
+   * warning would contradict the plan, so it is cleared. A warning raised by a different
+   * action, and any plain notice, is kept.
+   */
+  function clearWarning(kind: WarningKind) {
+    setBanner(current => clearResolvedWarning(current, kind));
+  }
+
+  /**
    * Speak an editor result back. The plan is a visual surface, so a keyboard or
    * screen-reader user needs to hear what every edit did, and to hear it when an
    * edit is refused as well as when it succeeds.
@@ -708,7 +737,7 @@ export default function App() {
     clearDrag();
     const spot = firstFreeSpot(committed, kind === 'booth' ? 4 : 2);
     if (!spot) {
-      setBanner({ message: `There is no open space for another ${kind}.`, warning: true });
+      setBanner(noSpaceNotice(kind));
       return;
     }
     const id = newSolidId(committed, kind);
@@ -718,6 +747,8 @@ export default function App() {
       ? { ...current, booths: [...current.booths, booth] }
       : { ...current, obstacles: [...current.obstacles, obstacle] });
     setSelectedId(id);
+    // The room has room again, so a refusal from an earlier attempt no longer applies.
+    clearWarning('no-space');
     announce(addAnnouncement(kind === 'booth' ? booth : obstacle));
   }
 
@@ -726,12 +757,14 @@ export default function App() {
     setSelectedId(id);
     const next = rotateBoothInLayout(committed, id);
     if (!next) {
-      setBanner({ message: 'Move the booth into open space before rotating it.', warning: true });
+      setBanner(rotateBlockedNotice());
       const blocked = committed.booths.find(booth => booth.id === id);
       if (blocked) announce(rotateAnnouncement(blocked, 'blocked'));
       return;
     }
     edit(() => next);
+    // The booth rotates, so a refusal from an earlier attempt no longer applies.
+    clearWarning('rotate-blocked');
     const rotated = next.booths.find(booth => booth.id === id);
     if (rotated) announce(rotateAnnouncement(rotated, 'rotated'));
   }
@@ -740,10 +773,12 @@ export default function App() {
     clearDrag();
     const result = resizeRoom(committed, widthCells, heightCells);
     if (!result.ok) {
-      setBanner({ message: result.error, warning: true });
+      setBanner(roomResizeNotice(result.error));
       return false;
     }
     if (result.layout !== committed) edit(() => result.layout);
+    // The room resized, so a refusal from an earlier attempt no longer applies.
+    clearWarning('room-size');
     return true;
   }
 
