@@ -7,7 +7,7 @@ import { presetA, presets } from './lib/presets';
 import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, editorLayout, encodeLayoutToHash,
   exportLayoutToJson, historyReducer, importLayoutFile, isValidBreakerAmps, maxBreakerAmps,
   maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
-  minRoomWidthCells, moveSolid,
+  minRoomWidthCells, nudgeSolid,
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
@@ -707,7 +707,7 @@ export default function App() {
   function nudge(solid: Solid, dx: number, dy: number) {
     if (drag.current) return;
     setSelectedId(solid.id);
-    const next = moveSolid(committed, solid.id, solid.x + dx, solid.y + dy);
+    const next = nudgeSolid(committed, solid.id, dx, dy);
     if (!next) {
       announce(moveAnnouncement(solid, dx, dy, 'blocked'));
       return;

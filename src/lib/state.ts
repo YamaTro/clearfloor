@@ -7,6 +7,8 @@ export { canPlace, rectsOverlap };
 export type Solid = Booth | Obstacle;
 
 export const maxHashPayloadLength = 32 * 1024;
+/** The fragment prefix a share link uses. */
+export const hashPrefix = '#l=';
 export const minRoomWidthCells = 16;
 export const maxRoomWidthCells = 60;
 export const minRoomHeightCells = 12;
@@ -39,8 +41,6 @@ export const maxImportFileBytes = 2 * 1024 * 1024;
 export const maxApplianceWatts = 100_000;
 export const minBreakerAmps = 1;
 export const maxBreakerAmps = 1_000;
-const hashPrefix = '#l=';
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -299,10 +299,33 @@ export function reassignApplianceOutlet(layout: Layout, applianceId: string, out
   };
 }
 
+/** Whether two booths describe the same item in the same place. */
+function sameBooth(a: Booth, b: Booth): boolean {
+  return a.id === b.id && a.name === b.name && a.category === b.category && a.rotationDeg === b.rotationDeg
+    && a.x === b.x && a.y === b.y && a.widthCells === b.widthCells && a.heightCells === b.heightCells;
+}
+
+/** Whether two obstacles describe the same item in the same place. */
+function sameObstacle(a: Obstacle, b: Obstacle): boolean {
+  return a.id === b.id && a.label === b.label
+    && a.x === b.x && a.y === b.y && a.widthCells === b.widthCells && a.heightCells === b.heightCells;
+}
+
+/**
+ * Replace a booth or an obstacle in the layout.
+ *
+ * An edit that changes no field gives the same layout back rather than a copy of it.
+ * The history reducer treats a new object as a real edit, so a copy would put a step on
+ * the undo stack that undoes nothing.
+ */
 export function updateSolid(layout: Layout, solid: Solid): Layout {
   if ('name' in solid) {
+    const current = layout.booths.find(booth => booth.id === solid.id);
+    if (!current || sameBooth(current, solid)) return layout;
     return { ...layout, booths: layout.booths.map(booth => booth.id === solid.id ? solid : booth) };
   }
+  const current = layout.obstacles.find(obstacle => obstacle.id === solid.id);
+  if (!current || sameObstacle(current, solid)) return layout;
   return { ...layout, obstacles: layout.obstacles.map(obstacle => obstacle.id === solid.id ? solid : obstacle) };
 }
 
@@ -332,6 +355,19 @@ export function moveSolid(layout: Layout, solidId: string, x: number, y: number)
   const next = { ...solid, ...clampPosition(solid, layout, x, y) };
   if (!canPlace(layout, next, solid.id)) return null;
   return updateSolid(layout, next);
+}
+
+/**
+ * Move a solid by a number of cells from where it is in this layout.
+ *
+ * The target is measured from the layout that is handed in, so a move applied to a plan
+ * that changed in the meantime still steps from the item's current place and not from a
+ * stale one.
+ */
+export function nudgeSolid(layout: Layout, solidId: string, dx: number, dy: number): Layout | null {
+  const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === solidId);
+  if (!solid) return null;
+  return moveSolid(layout, solidId, solid.x + dx, solid.y + dy);
 }
 
 export function resizeSolid(layout: Layout, solidId: string, widthCells: number, heightCells: number): Layout | null {
@@ -448,8 +484,10 @@ export function historyReducer(history: History, action: HistoryAction): History
       if (!future.length) return history;
       return { past: [...past, present], present: future[0], future: future.slice(1) };
     case 'edit': {
-      const next = action.update(present);
-      if (next === present) return history;
+      // An update that returns nothing leaves the plan alone: a refused move must not be
+      // able to leave the editor without a layout to draw.
+      const next = action.update(present) as Layout | null | undefined;
+      if (!next || next === present) return history;
       return { past: [...past, present].slice(-historyLimit), present: next, future: [] };
     }
   }
