@@ -4,7 +4,7 @@ import { presetA, presetC } from './presets';
 import {
   createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, deleteOutlet,
   encodeLayoutToHash, exportLayoutToJson, hashPrefix, historyReducer, importLayoutFromJson,
-  maxHashPayloadLength, moveSolid, nudgeFixture, nudgeSolid, reassignApplianceOutlet, resizeRoom,
+  maxHashPayloadLength, moveSolid, nudgeFixture, nudgeSolid, reassignApplianceOutlet, resizeDoor, resizeRoom,
   rotateBoothInLayout, updateSolid, validateLayout,
 } from './state';
 import type { Layout } from './types';
@@ -117,6 +117,106 @@ describe('state integrity', () => {
 
     expect(decodeLayoutFromHash(hashPrefix + 'a'.repeat(maxHashPayloadLength + 1))).toBeNull();
     expect(decodeLayoutFromHash(hashPrefix + 'a'.repeat(maxHashPayloadLength))).toBeNull();
+  });
+});
+
+describe('door width edits', () => {
+  it('widens and narrows an entrance by one cell with the starting edge fixed', () => {
+    const layout = presetC();
+    const wider = resizeDoor(layout, 'main-entrance', 1);
+    expect(wider.ok).toBe(true);
+    expect(wider.layout.doors[0]).toEqual({ ...layout.doors[0], widthCells: 4 });
+    expect(layout.doors[0].widthCells).toBe(3);
+    expect(wider.layout.doors[1]).toBe(layout.doors[1]);
+    const narrower = resizeDoor(wider.layout, 'main-entrance', -1);
+    expect(narrower.ok).toBe(true);
+    expect(narrower.layout).toEqual(layout);
+  });
+
+  it.each(['N', 'E'] as const)('keeps the final corner cell free on the %s wall', wall => {
+    const layout = presetC();
+    const length = wall === 'N' ? layout.room.widthCells : layout.room.heightCells;
+    layout.doors[1] = { ...layout.doors[1], wall, offsetCells: length - 5 };
+    const atLimit = resizeDoor(layout, 'north-exit', 1);
+    expect(atLimit.ok).toBe(true);
+    expect(atLimit.layout.doors[1].widthCells).toBe(4);
+    const refused = resizeDoor(atLimit.layout, 'north-exit', 1);
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining('corner') });
+    expect(refused.layout).toBe(atLimit.layout);
+  });
+
+  it('refuses a zero-width opening or a non-door target', () => {
+    const layout = presetC();
+    layout.doors[1].widthCells = 1;
+    const refused = resizeDoor(layout, 'north-exit', -1);
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining('at least 0.5 m') });
+    expect(refused.layout).toBe(layout);
+    expect(resizeDoor(layout, 'outlet-west', 1)).toMatchObject({ ok: false, layout });
+  });
+
+  it('allows touching edges but refuses widening into another opening or an outlet', () => {
+    const layout = presetC();
+    layout.doors.push({ ...layout.doors[1], id: 'other-exit', offsetCells: 17 });
+    const touching = resizeDoor(layout, 'north-exit', 1);
+    expect(touching.ok).toBe(true);
+    const overlap = resizeDoor(touching.layout, 'north-exit', 1);
+    expect(overlap).toMatchObject({ ok: false, error: expect.stringContaining('overlap') });
+    expect(overlap.layout).toBe(touching.layout);
+
+    layout.outlets[0] = { ...layout.outlets[0], wall: 'N', offsetCells: 16 };
+    const outlet = resizeDoor(layout, 'north-exit', 1);
+    expect(outlet).toMatchObject({ ok: false, error: expect.stringContaining('outlet') });
+    expect(outlet.layout).toBe(layout);
+  });
+
+  it('allows narrowing an imported opening that already contains an outlet', () => {
+    const layout = presetC();
+    layout.outlets[0] = { ...layout.outlets[0], wall: 'N', offsetCells: 13 };
+    const imported = importLayoutFromJson(exportLayoutToJson(layout))!;
+    const narrow = resizeDoor(imported, 'north-exit', -1);
+    expect(narrow.ok).toBe(true);
+    expect(narrow.layout.doors[1].widthCells).toBe(2);
+    expect(narrow.layout.outlets).toEqual(imported.outlets);
+  });
+
+  it('raises a narrow exit finding at 1.0 m and clears it at 1.5 m', () => {
+    const layout = presetC();
+    expect(auditLayout(layout).issues).toHaveLength(0);
+    const narrow = resizeDoor(layout, 'north-exit', -1);
+    expect(narrow.ok).toBe(true);
+    expect(auditLayout(narrow.layout).issues).toMatchObject([{
+      ruleCode: 'EXIT_BLOCKED', title: 'Fire exit is too narrow', targetIds: ['north-exit'],
+    }]);
+    const restored = resizeDoor(narrow.layout, 'north-exit', 1);
+    expect(restored.ok).toBe(true);
+    expect(auditLayout(restored.layout).issues).toHaveLength(0);
+  });
+
+  it('undoes and redoes a width step even after a refused edit', () => {
+    const layout = presetC();
+    layout.doors[1].offsetCells = 26;
+    const edited = historyReducer(createHistory(layout), {
+      type: 'edit', update: current => resizeDoor(current, 'north-exit', -1).layout,
+    });
+    expect(edited.present.doors[1].widthCells).toBe(2);
+    const undone = historyReducer(edited, { type: 'undo' });
+    expect(undone.present).toBe(layout);
+    const refused = historyReducer(undone, {
+      type: 'edit', update: current => resizeDoor(current, 'north-exit', 1).layout,
+    });
+    expect(refused).toBe(undone);
+    expect(historyReducer(refused, { type: 'redo' }).present).toBe(edited.present);
+  });
+
+  it('restores the edited width and audit through a share link and JSON', () => {
+    const edited = resizeDoor(presetC(), 'north-exit', -1);
+    expect(edited.ok).toBe(true);
+    const shared = decodeLayoutFromHash(encodeLayoutToHash(edited.layout));
+    const imported = importLayoutFromJson(exportLayoutToJson(edited.layout));
+    expect(shared).toEqual(edited.layout);
+    expect(imported).toEqual(edited.layout);
+    expect(auditLayout(shared!).issues).toEqual(auditLayout(edited.layout).issues);
+    expect(auditLayout(imported!).issues).toEqual(auditLayout(edited.layout).issues);
   });
 });
 

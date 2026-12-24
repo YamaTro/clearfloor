@@ -167,6 +167,7 @@ export interface ShortcutContext {
 
 export type MarkerCommand =
   | { type: 'nudge'; dx: number; dy: number }
+  | { type: 'door-width'; step: -1 | 1 }
   | { type: 'rotate' }
   | { type: 'delete' }
   | { type: 'select' };
@@ -174,9 +175,12 @@ export type MarkerCommand =
 /**
  * Resolve a key pressed while a floor-plan marker holds DOM focus.
  */
-export function resolveMarkerKey(event: ShortcutKeyEvent, canRotate: boolean): MarkerCommand | null {
+export function resolveMarkerKey(event: ShortcutKeyEvent, canRotate: boolean, canResizeDoor = false): MarkerCommand | null {
   const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
   if (ctrlKey || metaKey || altKey) return null;
+  if (canResizeDoor && !shiftKey && (key === '[' || key === ']')) {
+    return { type: 'door-width', step: key === '[' ? -1 : 1 };
+  }
   const direction = arrowSteps[key];
   if (direction) return { type: 'nudge', dx: direction[0], dy: direction[1] };
   if (isSelectionActivationKey(key)) return { type: 'select' };
@@ -341,6 +345,10 @@ export function selectionAnnouncement(solid: Booth | Obstacle): string {
   return 'category' in solid
     ? `${name} selected. Arrow keys move it 0.5 meters, R rotates it, Delete removes it.`
     : `${name} selected. Arrow keys move it 0.5 meters, Delete removes it.`;
+}
+
+export function doorWidthAnnouncement(door: Door, cellSizeMeters: number): string {
+  return `${door.label} is now ${(door.widthCells * cellSizeMeters).toFixed(1)} m wide.`;
 }
 
 export function historyAnnouncement(action: 'undo' | 'redo'): string {
@@ -534,7 +542,7 @@ export function issueFixHint(issue: AuditIssue, layout: Layout,
  * A warning the editor raises about an action it refused. The kind lets the editor clear
  * the warning once that same action succeeds, so a notice never contradicts the plan.
  */
-export type WarningKind = 'room-size' | 'rotate-blocked' | 'no-space' | 'fixture-move';
+export type WarningKind = 'room-size' | 'rotate-blocked' | 'no-space' | 'fixture-move' | 'door-width';
 
 export interface Notice {
   message: string;

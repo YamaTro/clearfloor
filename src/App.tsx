@@ -8,11 +8,11 @@ import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, delete
   exportLayoutToJson, historyReducer, importLayoutFile, isValidBreakerAmps, maxBreakerAmps,
   maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
   minRoomWidthCells, nudgeFixture, nudgeSolid,
-  reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
+  reassignApplianceOutlet, resizeDoor, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
 import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage, Wall } from './lib/types';
-import { addAnnouncement, canZoomIn, canZoomOut, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement, facingLabel,
+import { addAnnouncement, canZoomIn, canZoomOut, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement, doorWidthAnnouncement, facingLabel,
   historyAnnouncement, holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHints, loadBandLabel, loadBandSymbol,
   moveAnnouncement, markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut,
   rotateAnnouncement, selectionAnnouncement, severityLabel, stepZoom, warningNotice, wrapDialogTab } from './lib/ux';
@@ -731,19 +731,32 @@ export default function App() {
     announce(moveAnnouncement(moved, dx, dy, 'moved'));
   }
 
-  function moveFixtureByStep(id: string, step: -1 | 1) {
+  function editFixtureByStep(id: string, step: -1 | 1, action: 'fixture-move' | 'door-width') {
     if (drag.current) return;
     setSelectedId(id);
-    const result = nudgeFixture(committed, id, step);
+    const applyStep = action === 'door-width' ? resizeDoor : nudgeFixture;
+    const result = applyStep(committed, id, step);
     if (!result.ok) {
-      setBanner(warningNotice('fixture-move', result.error));
+      setBanner(warningNotice(action, result.error));
       return;
     }
-    edit(current => current === committed ? result.layout : nudgeFixture(current, id, step).layout);
-    clearWarning('fixture-move');
+    edit(current => current === committed ? result.layout : applyStep(current, id, step).layout);
+    clearWarning(action);
     const { fixture } = result;
+    if ('widthCells' in fixture && action === 'door-width') {
+      announce(doorWidthAnnouncement(fixture, result.layout.room.cellSizeMeters));
+      return;
+    }
     const offset = (fixture.offsetCells * result.layout.room.cellSizeMeters).toFixed(1);
     announce(`${fixture.label} moved to ${offset} m along the ${fixture.wall} wall.`);
+  }
+
+  function moveFixtureByStep(id: string, step: -1 | 1) {
+    editFixtureByStep(id, step, 'fixture-move');
+  }
+
+  function resizeDoorByStep(id: string, step: -1 | 1) {
+    editFixtureByStep(id, step, 'door-width');
   }
 
   function switchPreset(event: ChangeEvent<HTMLSelectElement>) {
@@ -844,7 +857,8 @@ export default function App() {
     const fixture = layout.doors.find(item => item.id === id) ?? layout.outlets.find(item => item.id === id);
     if (fixture) {
       focusPlanMarker(id);
-      announce(`${fixture.label} selected. Use the arrow keys or Inspector buttons to move it along the wall.`);
+      const widthHint = 'widthCells' in fixture ? ' Use left and right brackets or the Inspector to change its width.' : '';
+      announce(`${fixture.label} selected. Use the arrow keys or Inspector buttons to move it along the wall.${widthHint}`);
     }
   }
 
@@ -909,6 +923,7 @@ export default function App() {
   function changeHistory(type: 'undo' | 'redo') {
     clearDrag();
     clearWarning('fixture-move');
+    clearWarning('door-width');
     setSelectedId(null);
     dispatch({ type });
     announce(historyAnnouncement(type));
@@ -1172,7 +1187,8 @@ export default function App() {
                 focusRequest={focusRequest}
                 selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={selectOnPlan}
                 onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge}
-                onFixtureNudge={moveFixtureByStep} onRotate={rotateBoothById} onDelete={removeSolid} />
+                onFixtureNudge={moveFixtureByStep} onDoorResize={resizeDoorByStep}
+                onRotate={rotateBoothById} onDelete={removeSolid} />
             </div>
             <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} />
             <p className="shortcuts-hint">
@@ -1183,6 +1199,7 @@ export default function App() {
             </p>
             <p className="shortcuts-hint">
               <span>Select a door or outlet to move it 0.5 m along its wall with arrow keys or Inspector buttons.</span>
+              <span>With a door focused, <kbd>[</kbd> narrows and <kbd>]</kbd> widens it by 0.5 m.</span>
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Z</kbd> Undo</span>
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Shift</kbd><kbd>Z</kbd> Redo</span>
               <span><kbd>Esc</kbd> Clear selection or close dialog</span>
@@ -1302,10 +1319,15 @@ export default function App() {
                   </div>
                   <p className="inspector-dimensions">
                     {selectedDoor.wall} wall ({(selectedDoor.offsetCells * .5).toFixed(1)} m)
-                    <span aria-hidden="true"> / </span>Width {(selectedDoor.widthCells * .5).toFixed(1)} m
+                    <span aria-hidden="true"> / </span>Width {(selectedDoor.widthCells * layout.room.cellSizeMeters).toFixed(1)} m
                   </p>
                   <FixtureMoveControls wall={selectedDoor.wall} onMove={step => moveFixtureByStep(selectedDoor.id, step)} />
+                  <div className="inspector-actions" role="group" aria-label="Change door width">
+                    <button type="button" onClick={() => resizeDoorByStep(selectedDoor.id, -1)}>Narrow by 0.5 m</button>
+                    <button type="button" onClick={() => resizeDoorByStep(selectedDoor.id, 1)}>Widen by 0.5 m</button>
+                  </div>
                   <p className="muted">
+                    Changing the width keeps the start of the opening fixed.{' '}
                     {selectedDoor.kind === 'fire_exit'
                       ? 'The model checks whether a clear 1.5 m × 1.5 m footprint can reach this exit zone from an entrance.'
                       : 'Wheelchair reachability starts from every clear 1.5 × 1.5 m footprint inside this entrance clear zone. Keep the doorway clear so visitors can enter.'}

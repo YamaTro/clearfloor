@@ -5,7 +5,7 @@ import { presetA, presetB, presetC } from './presets';
 import { editorLayout } from './state';
 import {
   addAnnouncement, canZoomIn, canZoomOut, clampZoom, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement,
-  doorAriaLabel, facingLabel, historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey,
+  doorAriaLabel, doorWidthAnnouncement, facingLabel, historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey,
   issueFixHint, issueFixHints, loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel,
   outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveMarkerKey, resolveShortcut, rotateAnnouncement, selectionAnnouncement,
   severityLabel, solidName, solidPlacement, stepZoom, warningNotice, wrapDialogTab, zoomLevels,
@@ -78,6 +78,15 @@ describe('keyboard commands for the focused floor-plan marker', () => {
     expect(resolveMarkerKey({ ...baseKey, key: ' ' }, true)).toEqual({ type: 'select' });
     expect(resolveMarkerKey({ ...baseKey, key: 'Delete' }, true)).toEqual({ type: 'delete' });
     expect(resolveMarkerKey({ ...baseKey, key: 'Backspace' }, false)).toEqual({ type: 'delete' });
+  });
+
+  it('resizes only a focused door with unmodified brackets', () => {
+    expect(resolveMarkerKey({ ...baseKey, key: '[' }, false, true)).toEqual({ type: 'door-width', step: -1 });
+    expect(resolveMarkerKey({ ...baseKey, key: ']' }, false, true)).toEqual({ type: 'door-width', step: 1 });
+    expect(resolveMarkerKey({ ...baseKey, key: '[' }, false)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: ']' }, true)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: ']', ctrlKey: true }, false, true)).toBeNull();
+    expect(resolveMarkerKey({ ...baseKey, key: '[', shiftKey: true }, false, true)).toBeNull();
   });
 
   it('leaves Escape and modified keys to the global shortcut handler', () => {
@@ -464,6 +473,12 @@ describe('spoken feedback for editor actions', () => {
       .toBe('Bleacher Stack selected. Arrow keys move it 0.5 meters, Delete removes it.');
   });
 
+  it('announces the edited door and its width in meters', () => {
+    const layout = presetC();
+    const exit = { ...layout.doors[1], widthCells: 2 };
+    expect(doorWidthAnnouncement(exit, layout.room.cellSizeMeters)).toBe('North Fire Exit is now 1.0 m wide.');
+  });
+
   it('reports history, preset loads and outlet reassignments', () => {
     expect(historyAnnouncement('undo')).toBe('Undid the last change.');
     expect(historyAnnouncement('redo')).toBe('Redid the last change.');
@@ -495,6 +510,13 @@ describe('editor notices', () => {
     expect(notice.warning).toBe(true);
     expect(notice.warningKind).toBe('room-size');
     expect(notice.message).toBe('Cannot shrink below 20.0 m x 14.0 m.');
+  });
+
+  it('clears a refused width change only after a matching edit', () => {
+    const warning = warningNotice('door-width', 'North Fire Exit would overlap another door or outlet.');
+    expect(warning.warning).toBe(true);
+    expect(clearResolvedWarning(warning, 'fixture-move')).toBe(warning);
+    expect(clearResolvedWarning(warning, 'door-width')).toBeNull();
   });
 
   it('clears a warning once the action that raised it succeeds', () => {

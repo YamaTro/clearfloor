@@ -370,7 +370,7 @@ export function nudgeSolid(layout: Layout, solidId: string, dx: number, dy: numb
   return moveSolid(layout, solidId, solid.x + dx, solid.y + dy);
 }
 
-type FixtureMoveResult =
+type FixtureEditResult =
   | { ok: true; layout: Layout; fixture: Door | Outlet }
   | { ok: false; layout: Layout; error: string };
 
@@ -380,23 +380,37 @@ function outletInDoorway(outlet: Outlet, door: Door): boolean {
     && outlet.offsetCells < door.offsetCells + door.widthCells;
 }
 
-/** Step along the current wall, leaving clearance and cord conflicts for the live audit. */
-export function nudgeFixture(layout: Layout, id: string, step: -1 | 1): FixtureMoveResult {
-  const door = layout.doors.find(item => item.id === id);
-  if (door) {
-    const next = { ...door, offsetCells: door.offsetCells + step };
-    if (!isDoor(next, layout.room)) {
-      return { ok: false, layout, error: `${door.label} needs 0.5 m between its opening and either corner.` };
-    }
-    if (!canPlaceDoor(layout, next, id) || layout.outlets.some(outlet => outletInDoorway(outlet, next))) {
-      return { ok: false, layout, error: `${door.label} would overlap another door or outlet.` };
-    }
-    return {
-      ok: true,
-      fixture: next,
-      layout: { ...layout, doors: layout.doors.map(item => item.id === id ? next : item) },
-    };
+function placeDoor(layout: Layout, door: Door, next: Door): FixtureEditResult {
+  if (next.widthCells < 1) {
+    return { ok: false, layout, error: `${next.label} must be at least 0.5 m wide.` };
   }
+  if (!isDoor(next, layout.room)) {
+    return { ok: false, layout, error: `${door.label} needs 0.5 m between its opening and either corner.` };
+  }
+  // Older layouts can have an outlet inside an opening. Narrowing can only reduce that overlap.
+  const hitsOutlet = next.widthCells >= door.widthCells
+    && layout.outlets.some(outlet => outletInDoorway(outlet, next));
+  if (!canPlaceDoor(layout, next, door.id) || hitsOutlet) {
+    return { ok: false, layout, error: `${next.label} would overlap another door or outlet.` };
+  }
+  return {
+    ok: true,
+    fixture: next,
+    layout: { ...layout, doors: layout.doors.map(item => item.id === next.id ? next : item) },
+  };
+}
+
+/** Keep the starting edge fixed. The audit reports openings too narrow for a full footprint. */
+export function resizeDoor(layout: Layout, id: string, step: -1 | 1): FixtureEditResult {
+  const door = layout.doors.find(item => item.id === id);
+  if (!door) return { ok: false, layout, error: 'Select a door to change its width.' };
+  return placeDoor(layout, door, { ...door, widthCells: door.widthCells + step });
+}
+
+/** Step along the current wall, leaving clearance and cord conflicts for the live audit. */
+export function nudgeFixture(layout: Layout, id: string, step: -1 | 1): FixtureEditResult {
+  const door = layout.doors.find(item => item.id === id);
+  if (door) return placeDoor(layout, door, { ...door, offsetCells: door.offsetCells + step });
 
   const outlet = layout.outlets.find(item => item.id === id);
   if (!outlet) return { ok: false, layout, error: 'Select a door or outlet to move it.' };

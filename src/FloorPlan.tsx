@@ -62,6 +62,7 @@ interface Props {
   onDragCancel?: (event: PointerEvent<SVGSVGElement>) => void;
   onNudge?: (solid: Solid, dx: number, dy: number) => void;
   onFixtureNudge?: (id: string, step: -1 | 1) => void;
+  onDoorResize?: (id: string, step: -1 | 1) => void;
   onRotate?: (id: string) => void;
   onDelete?: (solid: Solid) => void;
 }
@@ -154,7 +155,7 @@ function reachPath(layout: Layout, reachable: Uint8Array): string {
 export function FloorPlan(props: Props) {
   const { layout, audit, showReach, selectedId = null, invalidPreview = null, zoomPercent = 100, svgRef, readOnly = false,
     focusRequest, onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onFixtureNudge,
-    onRotate, onDelete } = props;
+    onDoorResize, onRotate, onDelete } = props;
   const patternId = useId();
   // Every focusable marker registers itself so the editor can move focus to the
   // item an audit issue names, instead of leaving the judge to hunt the tab order.
@@ -201,7 +202,7 @@ export function FloorPlan(props: Props) {
     if (command.type === 'nudge') onNudge?.(solid, command.dx, command.dy);
     else if (command.type === 'select') onSelect?.(solid.id);
     else if (command.type === 'rotate') onRotate?.(solid.id);
-    else onDelete?.(solid);
+    else if (command.type === 'delete') onDelete?.(solid);
   }
 
   function handleMarkerPointerDown(event: PointerEvent<SVGGElement>, id: string) {
@@ -211,12 +212,16 @@ export function FloorPlan(props: Props) {
     onSelect?.(id);
   }
 
-  function handleFixtureKey(event: KeyboardEvent<SVGGElement>, id: string, horizontal: boolean) {
-    const command = resolveMarkerKey(event, false);
+  function handleFixtureKey(event: KeyboardEvent<SVGGElement>, id: string, horizontal: boolean, isDoor = false) {
+    const command = resolveMarkerKey(event, false, isDoor && !!onDoorResize);
     if (command?.type === 'select') {
       event.preventDefault();
       event.stopPropagation();
       onSelect?.(id);
+    } else if (command?.type === 'door-width') {
+      event.preventDefault();
+      event.stopPropagation();
+      onDoorResize?.(id, command.step);
     } else if (command?.type === 'nudge' && onFixtureNudge) {
       const step = horizontal ? command.dx : command.dy;
       if (step === 0) return;
@@ -293,6 +298,10 @@ export function FloorPlan(props: Props) {
           : `M${outer} ${door.offsetCells}v${door.widthCells}`;
         const doorSeverity = issueSeverityByTarget.get(door.id);
         const doorLabel = doorAriaLabel(door, doorSeverity);
+        const shortcuts = [
+          onFixtureNudge && (horizontal ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'),
+          onDoorResize && '[ ]',
+        ].filter(Boolean).join(' ');
         const isSelected = selectedId === door.id;
         return (
           <g
@@ -303,9 +312,9 @@ export function FloorPlan(props: Props) {
             tabIndex={readOnly ? undefined : 0}
             aria-label={readOnly ? undefined : doorLabel}
             aria-pressed={readOnly ? undefined : isSelected}
-            aria-keyshortcuts={readOnly || !onFixtureNudge ? undefined : horizontal ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}
+            aria-keyshortcuts={readOnly ? undefined : shortcuts || undefined}
             onPointerDown={readOnly ? undefined : event => handleMarkerPointerDown(event, door.id)}
-            onKeyDown={readOnly ? undefined : event => handleFixtureKey(event, door.id, horizontal)}
+            onKeyDown={readOnly ? undefined : event => handleFixtureKey(event, door.id, horizontal, true)}
             onClick={readOnly ? undefined : event => {
               event.stopPropagation();
               if (event.detail === 0) onSelect?.(door.id);
