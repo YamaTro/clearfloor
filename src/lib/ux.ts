@@ -390,15 +390,19 @@ function directionFromOther(movable: SolidItem, anchor: SolidItem) {
   return null;
 }
 
-/**
- * Produce a plain-language, actionable fix hint for any audit issue
- * using only generic rules and the current layout geometry.
- */
-export function issueFixHints(issues: AuditIssue[], layout: Layout): string[] {
-  return issues.map(issue => issueFixHint(issue, layout));
+/** All unreachable-booth hints in this list share the same entrance check. */
+export function issueFixHints(issues: readonly AuditIssue[], layout: Layout): string[] {
+  let blocker: ReturnType<typeof entranceRouteBlocker> | undefined;
+  const getEntranceBlocker = () => {
+    if (blocker === undefined) blocker = entranceRouteBlocker(layout);
+    return blocker;
+  };
+  return issues.map(issue => issueFixHint(issue, layout, getEntranceBlocker));
 }
 
-export function issueFixHint(issue: AuditIssue, layout: Layout): string {
+/** Produce an actionable fix hint from the current layout geometry. */
+export function issueFixHint(issue: AuditIssue, layout: Layout,
+  getEntranceBlocker = () => entranceRouteBlocker(layout)): string {
   const step = layout.room.cellSizeMeters;
 
   switch (issue.ruleCode) {
@@ -410,7 +414,7 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
       }
       // A route that cannot start cannot be opened by widening an aisle, so the entrance is
       // named before any suggestion about the aisle.
-      const entranceBlocker = entranceRouteBlocker(layout);
+      const entranceBlocker = getEntranceBlocker();
       if (entranceBlocker === 'too-narrow') {
         return `Widen an entrance to at least 1.5 m so a 1.5 m route can start.`;
       }

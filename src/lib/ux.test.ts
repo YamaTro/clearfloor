@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as audit from './audit';
 import { auditLayout } from './audit';
 import { presetA, presetB, presetC } from './presets';
+import { editorLayout } from './state';
 import {
   addAnnouncement, canZoomIn, canZoomOut, clampZoom, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement,
   doorAriaLabel, facingLabel, historyAnnouncement, isEditableElement, isPrimarySelectionPointer, isSelectionActivationKey,
-  issueFixHint, loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel, outletReassignAnnouncement,
-  presetAnnouncement, renameAnnouncement, resolveMarkerKey, resolveShortcut, rotateAnnouncement, selectionAnnouncement,
+  issueFixHint, issueFixHints, loadBandLabel, loadBandSymbol, markerKeyFor, moveAnnouncement, outletAriaLabel,
+  outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveMarkerKey, resolveShortcut, rotateAnnouncement, selectionAnnouncement,
   severityLabel, solidName, solidPlacement, stepZoom, warningNotice, wrapDialogTab, zoomLevels,
 } from './ux';
 
@@ -279,6 +281,32 @@ describe('color-vision labels and issue fix guidance', () => {
     ];
     const [missingEntry] = auditLayout(noEntrance).issues;
     expect(issueFixHint(missingEntry, noEntrance)).toContain('Add an entrance');
+  });
+
+  it('checks the entrance once per issue list and refreshes the hints when a drag blocks it', () => {
+    const clear = presetC();
+    clear.booths = [
+      { id: 'left', name: 'Left Desk', category: 'Info', x: 1, y: 18, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+      { id: 'right', name: 'Right Desk', category: 'Info', x: 22, y: 18, widthCells: 2, heightCells: 2, rotationDeg: 0 },
+    ];
+    clear.obstacles = [{ id: 'crate', label: 'Crate', x: 10, y: 17, widthCells: 3, heightCells: 3 }];
+    const blocked = editorLayout(clear, { valid: { ...clear.obstacles[0], x: 13 }, invalid: null });
+    const clearIssues = auditLayout(clear).issues;
+    const blockedIssues = auditLayout(blocked).issues;
+    const expectedClear = clearIssues.map(issue => issueFixHint(issue, clear));
+    const expectedBlocked = blockedIssues.map(issue => issueFixHint(issue, blocked));
+
+    const checkEntrance = vi.spyOn(audit, 'entranceRouteBlocker');
+    const clearHints = issueFixHints(clearIssues, clear);
+    const blockedHints = issueFixHints(blockedIssues, blocked);
+    const checkedLayouts = checkEntrance.mock.calls.map(([layout]) => layout);
+    checkEntrance.mockRestore();
+
+    expect(checkedLayouts).toEqual([clear, blocked]);
+    expect(clearHints).toEqual(expectedClear);
+    expect(blockedHints).toEqual(expectedBlocked);
+    expect(clearHints.filter(hint => hint.startsWith('Rotate '))).toHaveLength(2);
+    expect(blockedHints.filter(hint => hint.startsWith('Keep the entrance clear'))).toHaveLength(2);
   });
 
   it('TC-28 does not promise a route from an entrance the venue does not have', () => {
