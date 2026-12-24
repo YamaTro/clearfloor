@@ -199,6 +199,15 @@ describe('accessible floor plan and dialog entry points', () => {
     expect(packet).not.toMatch(/role="button"|tabindex=|aria-pressed=/);
   });
 
+  it('advertises wall-aligned movement keys for fixture markers in the editor', () => {
+    const [editor, packet] = renderApp().split('<section class="print-packet"');
+
+    expect(editor).toMatch(/aria-label="North Fire Exit, Fire exit"[^>]+aria-keyshortcuts="ArrowLeft ArrowRight"/);
+    expect(editor).toMatch(/aria-label="Outlet B, Wall outlet \(Overloaded\)"[^>]+aria-keyshortcuts="ArrowUp ArrowDown"/);
+    expect(editor).toContain('Select a door or outlet to move it 0.5 m along its wall with arrow keys or Inspector buttons.');
+    expect(packet).not.toContain('aria-keyshortcuts');
+  });
+
   it('keeps a polite live region for what each editor action did', () => {
     const markup = renderApp();
 

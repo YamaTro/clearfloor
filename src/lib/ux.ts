@@ -526,7 +526,7 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
  * A warning the editor raises about an action it refused. The kind lets the editor clear
  * the warning once that same action succeeds, so a notice never contradicts the plan.
  */
-export type WarningKind = 'room-size' | 'rotate-blocked' | 'no-space';
+export type WarningKind = 'room-size' | 'rotate-blocked' | 'no-space' | 'fixture-move';
 
 export interface Notice {
   message: string;

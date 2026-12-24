@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { presetA } from './presets';
+import { auditLayout, outletPoint } from './audit';
+import { presetA, presetC } from './presets';
 import {
   createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, deleteOutlet,
   encodeLayoutToHash, exportLayoutToJson, hashPrefix, historyReducer, importLayoutFromJson,
-  maxHashPayloadLength, moveSolid, nudgeSolid, reassignApplianceOutlet, resizeRoom,
+  maxHashPayloadLength, moveSolid, nudgeFixture, nudgeSolid, reassignApplianceOutlet, resizeRoom,
   rotateBoothInLayout, updateSolid, validateLayout,
 } from './state';
 import type { Layout } from './types';
@@ -85,8 +86,13 @@ describe('state integrity', () => {
     const base = presetA();
     const bookSwap = base.booths.find(booth => booth.id === 'book-swap')!;
     const resize = resizeRoom(base, 44, 30);
+    const doorMove = nudgeFixture(base, 'north-exit', 1);
+    const outletMove = nudgeFixture(doorMove.layout, 'outlet-b', -1);
+    expect(doorMove.ok).toBe(true);
+    expect(outletMove.ok).toBe(true);
     const edited: Array<[string, Layout]> = [
       ['move', moveSolid(base, 'book-swap', bookSwap.x + 2, bookSwap.y)!],
+      ['move door and outlet', outletMove.layout],
       ['rotate', rotateBoothInLayout(base, 'book-swap')!],
       ['reassign outlet', reassignApplianceOutlet(base, 'gym-kettle', 'outlet-c')],
       ['delete booth', deleteBooth(base, 'hot-tea')],
@@ -111,5 +117,110 @@ describe('state integrity', () => {
 
     expect(decodeLayoutFromHash(hashPrefix + 'a'.repeat(maxHashPayloadLength + 1))).toBeNull();
     expect(decodeLayoutFromHash(hashPrefix + 'a'.repeat(maxHashPayloadLength))).toBeNull();
+  });
+});
+
+describe('fixture moves', () => {
+  it('moves a door one cell along its wall and lets the audit flag a blocked clear zone', () => {
+    const layout = presetC();
+    layout.obstacles = [{ id: 'crate', label: 'Crate', x: 16, y: 0, widthCells: 1, heightCells: 1 }];
+    expect(auditLayout(layout).issues).toHaveLength(0);
+
+    const result = nudgeFixture(layout, 'north-exit', 1);
+
+    expect(result.ok).toBe(true);
+    expect(result.layout.doors[1]).toEqual({ ...layout.doors[1], offsetCells: 14 });
+    expect(result.layout.obstacles).toBe(layout.obstacles);
+    expect(auditLayout(result.layout).issues).toMatchObject([{ ruleCode: 'EXIT_BLOCKED', targetIds: ['north-exit'] }]);
+  });
+
+  it('moves an outlet one cell and updates the cord path while preserving the rating and assignments', () => {
+    const layout = presetC();
+    layout.outlets[1].breakerAmps = 20;
+    layout.booths = [
+      { id: 'desk', name: 'Demo Desk', category: 'Tech/Demo', x: 0, y: 8, widthCells: 4, heightCells: 4, rotationDeg: 90 },
+    ];
+    layout.appliances = [
+      { id: 'amp', boothId: 'desk', outletId: 'outlet-east', applianceName: 'Amp', watts: 1200 },
+    ];
+
+    const result = nudgeFixture(layout, 'outlet-east', 1);
+
+    expect(result.ok).toBe(true);
+    expect(result.layout.outlets[1]).toEqual({ ...layout.outlets[1], offsetCells: 11 });
+    expect(outletPoint(result.layout.room, result.layout.outlets[1])).toEqual({ x: 30, y: 11.5 });
+    expect(result.layout.appliances).toBe(layout.appliances);
+    const before = auditLayout(layout);
+    const after = auditLayout(result.layout);
+    expect(after.outletLoads).toEqual(before.outletLoads);
+    const crossing = after.issues.find(issue => issue.ruleCode === 'CORD_CROSSING');
+    expect(crossing?.targetIds).toEqual(['desk', 'outlet-east', 'amp']);
+    expect(crossing?.cells).not.toEqual(before.issues.find(issue => issue.ruleCode === 'CORD_CROSSING')?.cells);
+  });
+
+  it.each([1, 26])('refuses to move a door out of its wall bounds from offset %i', offset => {
+    const layout = presetC();
+    layout.doors[1].offsetCells = offset;
+
+    expect(nudgeFixture(layout, 'north-exit', offset === 1 ? -1 : 1)).toMatchObject({ ok: false, layout });
+  });
+
+  it.each([0, 19])('refuses to move an outlet out of its wall bounds from offset %i', offset => {
+    const layout = presetC();
+    layout.outlets[0].offsetCells = offset;
+
+    expect(nudgeFixture(layout, 'outlet-west', offset === 0 ? -1 : 1)).toMatchObject({ ok: false, layout });
+  });
+
+  it('allows touching door edges and refuses overlapping openings without changing the plan', () => {
+    const layout = presetC();
+    layout.doors.push({ ...layout.doors[1], id: 'another-exit', offsetCells: 17 });
+    const touching = nudgeFixture(layout, 'north-exit', 1);
+    expect(touching.ok).toBe(true);
+
+    const overlap = nudgeFixture(touching.layout, 'north-exit', 1);
+
+    expect(overlap.ok).toBe(false);
+    expect(overlap.layout).toBe(touching.layout);
+  });
+
+  it('refuses coincident outlets and doorway collisions when moving either fixture', () => {
+    const layout = presetC();
+    const [west, east] = layout.outlets;
+    layout.outlets = [{ ...west, wall: 'N', offsetCells: 12 }, { ...east, wall: 'N', offsetCells: 11 }];
+
+    for (const [id, step] of [['outlet-east', 1], ['outlet-west', 1], ['north-exit', -1]] as const) {
+      const result = nudgeFixture(layout, id, step);
+      expect(result.ok).toBe(false);
+      expect(result.layout).toBe(layout);
+    }
+    expect(layout.outlets.map(outlet => outlet.offsetCells)).toEqual([12, 11]);
+    expect(layout.doors[1].offsetCells).toBe(13);
+  });
+
+  it('undoes and redoes accepted moves and keeps the redo step after a refusal', () => {
+    const layout = presetC();
+    layout.outlets[0].offsetCells = 0;
+    const initial = createHistory(layout);
+    const doorMoved = historyReducer(initial, {
+      type: 'edit',
+      update: current => nudgeFixture(current, 'north-exit', 1).layout,
+    });
+    const outletMoved = historyReducer(doorMoved, {
+      type: 'edit',
+      update: current => nudgeFixture(current, 'outlet-west', 1).layout,
+    });
+    expect(outletMoved.past).toHaveLength(2);
+
+    const undone = historyReducer(outletMoved, { type: 'undo' });
+    expect(undone.present).toBe(doorMoved.present);
+    const refused = historyReducer(undone, {
+      type: 'edit',
+      update: current => nudgeFixture(current, 'outlet-west', -1).layout,
+    });
+
+    expect(refused).toBe(undone);
+    expect(historyReducer(refused, { type: 'redo' }).present).toBe(outletMoved.present);
+    expect(historyReducer(undone, { type: 'undo' }).present).toBe(layout);
   });
 });

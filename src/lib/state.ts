@@ -370,6 +370,51 @@ export function nudgeSolid(layout: Layout, solidId: string, dx: number, dy: numb
   return moveSolid(layout, solidId, solid.x + dx, solid.y + dy);
 }
 
+type FixtureMoveResult =
+  | { ok: true; layout: Layout; fixture: Door | Outlet }
+  | { ok: false; layout: Layout; error: string };
+
+function outletInDoorway(outlet: Outlet, door: Door): boolean {
+  // The outlet sits at the center of its wall cell, as in outletPoint.
+  return outlet.wall === door.wall && outlet.offsetCells >= door.offsetCells
+    && outlet.offsetCells < door.offsetCells + door.widthCells;
+}
+
+/** Step along the current wall, leaving clearance and cord conflicts for the live audit. */
+export function nudgeFixture(layout: Layout, id: string, step: -1 | 1): FixtureMoveResult {
+  const door = layout.doors.find(item => item.id === id);
+  if (door) {
+    const next = { ...door, offsetCells: door.offsetCells + step };
+    if (!isDoor(next, layout.room)) {
+      return { ok: false, layout, error: `${door.label} needs 0.5 m between its opening and either corner.` };
+    }
+    if (!canPlaceDoor(layout, next, id) || layout.outlets.some(outlet => outletInDoorway(outlet, next))) {
+      return { ok: false, layout, error: `${door.label} would overlap another door or outlet.` };
+    }
+    return {
+      ok: true,
+      fixture: next,
+      layout: { ...layout, doors: layout.doors.map(item => item.id === id ? next : item) },
+    };
+  }
+
+  const outlet = layout.outlets.find(item => item.id === id);
+  if (!outlet) return { ok: false, layout, error: 'Select a door or outlet to move it.' };
+  const next = { ...outlet, offsetCells: outlet.offsetCells + step };
+  if (!isOutlet(next, layout.room)) {
+    return { ok: false, layout, error: `${outlet.label} would move past the end of its wall.` };
+  }
+  if (layout.outlets.some(item => item.id !== id && item.wall === next.wall && item.offsetCells === next.offsetCells)
+    || layout.doors.some(item => outletInDoorway(next, item))) {
+    return { ok: false, layout, error: `${outlet.label} would overlap another outlet or door.` };
+  }
+  return {
+    ok: true,
+    fixture: next,
+    layout: { ...layout, outlets: layout.outlets.map(item => item.id === id ? next : item) },
+  };
+}
+
 export function resizeSolid(layout: Layout, solidId: string, widthCells: number, heightCells: number): Layout | null {
   const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === solidId);
   if (!solid) return null;

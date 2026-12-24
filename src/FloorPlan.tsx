@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { cellKey, doorClearZone, outletPoint } from './lib/audit';
 import type { AuditResult, Booth, Category, Layout, Obstacle, Rect } from './lib/types';
-import { doorAriaLabel, isPrimarySelectionPointer, isSelectionActivationKey, outletAriaLabel, resolveMarkerKey, solidName } from './lib/ux';
+import { doorAriaLabel, isPrimarySelectionPointer, outletAriaLabel, resolveMarkerKey, solidName } from './lib/ux';
 
 export type Solid = Booth | Obstacle;
 const categoryStyles = {
@@ -61,6 +61,7 @@ interface Props {
   onDragEnd?: (event: PointerEvent<SVGSVGElement>) => void;
   onDragCancel?: (event: PointerEvent<SVGSVGElement>) => void;
   onNudge?: (solid: Solid, dx: number, dy: number) => void;
+  onFixtureNudge?: (id: string, step: -1 | 1) => void;
   onRotate?: (id: string) => void;
   onDelete?: (solid: Solid) => void;
 }
@@ -152,7 +153,8 @@ function reachPath(layout: Layout, reachable: Uint8Array): string {
 
 export function FloorPlan(props: Props) {
   const { layout, audit, showReach, selectedId = null, invalidPreview = null, zoomPercent = 100, svgRef, readOnly = false,
-    focusRequest, onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onRotate, onDelete } = props;
+    focusRequest, onSelect, onDragStart, onDragMove, onDragEnd, onDragCancel, onNudge, onFixtureNudge,
+    onRotate, onDelete } = props;
   const patternId = useId();
   // Every focusable marker registers itself so the editor can move focus to the
   // item an audit issue names, instead of leaving the judge to hunt the tab order.
@@ -209,12 +211,18 @@ export function FloorPlan(props: Props) {
     onSelect?.(id);
   }
 
-  function handleMarkerKey(event: KeyboardEvent<SVGGElement>, id: string) {
-    if (readOnly) return;
-    if (isSelectionActivationKey(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  function handleFixtureKey(event: KeyboardEvent<SVGGElement>, id: string, horizontal: boolean) {
+    const command = resolveMarkerKey(event, false);
+    if (command?.type === 'select') {
       event.preventDefault();
       event.stopPropagation();
       onSelect?.(id);
+    } else if (command?.type === 'nudge' && onFixtureNudge) {
+      const step = horizontal ? command.dx : command.dy;
+      if (step === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onFixtureNudge(id, step < 0 ? -1 : 1);
     }
   }
 
@@ -295,8 +303,9 @@ export function FloorPlan(props: Props) {
             tabIndex={readOnly ? undefined : 0}
             aria-label={readOnly ? undefined : doorLabel}
             aria-pressed={readOnly ? undefined : isSelected}
+            aria-keyshortcuts={readOnly || !onFixtureNudge ? undefined : horizontal ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}
             onPointerDown={readOnly ? undefined : event => handleMarkerPointerDown(event, door.id)}
-            onKeyDown={readOnly ? undefined : event => handleMarkerKey(event, door.id)}
+            onKeyDown={readOnly ? undefined : event => handleFixtureKey(event, door.id, horizontal)}
             onClick={readOnly ? undefined : event => {
               event.stopPropagation();
               if (event.detail === 0) onSelect?.(door.id);
@@ -380,8 +389,9 @@ export function FloorPlan(props: Props) {
             tabIndex={readOnly ? undefined : 0}
             aria-label={readOnly ? undefined : outletLabel}
             aria-pressed={readOnly ? undefined : isSelected}
+            aria-keyshortcuts={readOnly || !onFixtureNudge ? undefined : horizontal ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}
             onPointerDown={readOnly ? undefined : event => handleMarkerPointerDown(event, outlet.id)}
-            onKeyDown={readOnly ? undefined : event => handleMarkerKey(event, outlet.id)}
+            onKeyDown={readOnly ? undefined : event => handleFixtureKey(event, outlet.id, horizontal)}
             onClick={readOnly ? undefined : event => {
               event.stopPropagation();
               if (event.detail === 0) onSelect?.(outlet.id);

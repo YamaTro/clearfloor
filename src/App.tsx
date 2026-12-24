@@ -7,11 +7,11 @@ import { presetA, presets } from './lib/presets';
 import { clampPosition, createHistory, decodeLayoutFromHash, deleteBooth, deleteObstacle, editorLayout, encodeLayoutToHash,
   exportLayoutToJson, historyReducer, importLayoutFile, isValidBreakerAmps, maxBreakerAmps,
   maxHashPayloadLength, maxRoomHeightCells, maxRoomWidthCells, minBreakerAmps, minRoomHeightCells,
-  minRoomWidthCells, nudgeSolid,
+  minRoomWidthCells, nudgeFixture, nudgeSolid,
   reassignApplianceOutlet, resizeRoom, rotateBoothInLayout, updateSolid } from './lib/state';
 import { issueSummary, modelAssumptions, modelLimits, packetFixtureRows, venueChecklist } from './lib/packet';
 import { categories, voltages } from './lib/types';
-import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage } from './lib/types';
+import type { AuditIssue, AuditResult, Booth, Cell, Layout, Obstacle, OutletLoad, Rect, Voltage, Wall } from './lib/types';
 import { addAnnouncement, canZoomIn, canZoomOut, clearResolvedWarning, defaultZoomLevel, deleteAnnouncement, facingLabel,
   historyAnnouncement, holdDragGesture, isEditableElement, isPrimarySelectionPointer, issueFixHint, loadBandLabel, loadBandSymbol,
   moveAnnouncement, markerKeyFor, outletReassignAnnouncement, presetAnnouncement, renameAnnouncement, resolveShortcut,
@@ -104,6 +104,16 @@ function newSolidId(layout: Layout, kind: string): string {
 
 function formatLoad(load: OutletLoad): string {
   return `${load.loadWatts} W / ${load.limitWatts} W (${formatLoadPercent(load.percent)})`;
+}
+
+function FixtureMoveControls({ wall, onMove }: { wall: Wall; onMove: (step: -1 | 1) => void }) {
+  const horizontal = wall === 'N' || wall === 'S';
+  return (
+    <div className="inspector-actions" role="group" aria-label="Move fixture 0.5 m along the wall">
+      <button type="button" onClick={() => onMove(-1)}>{horizontal ? 'Move west' : 'Move north'}</button>
+      <button type="button" onClick={() => onMove(1)}>{horizontal ? 'Move east' : 'Move south'}</button>
+    </div>
+  );
 }
 
 function MapLegend({ showReach, hasErrors, hasWarnings, compact = false }: {
@@ -721,6 +731,21 @@ export default function App() {
     announce(moveAnnouncement(moved, dx, dy, 'moved'));
   }
 
+  function moveFixtureByStep(id: string, step: -1 | 1) {
+    if (drag.current) return;
+    setSelectedId(id);
+    const result = nudgeFixture(committed, id, step);
+    if (!result.ok) {
+      setBanner(warningNotice('fixture-move', result.error));
+      return;
+    }
+    edit(current => current === committed ? result.layout : nudgeFixture(current, id, step).layout);
+    clearWarning('fixture-move');
+    const { fixture } = result;
+    const offset = (fixture.offsetCells * result.layout.room.cellSizeMeters).toFixed(1);
+    announce(`${fixture.label} moved to ${offset} m along the ${fixture.wall} wall.`);
+  }
+
   function switchPreset(event: ChangeEvent<HTMLSelectElement>) {
     const preset = presets.find(item => item.id === event.target.value);
     if (!preset) return;
@@ -812,7 +837,15 @@ export default function App() {
     setSelectedId(id);
     if (!id) return;
     const solid = [...layout.booths, ...layout.obstacles].find(item => item.id === id);
-    if (solid) announce(selectionAnnouncement(solid));
+    if (solid) {
+      announce(selectionAnnouncement(solid));
+      return;
+    }
+    const fixture = layout.doors.find(item => item.id === id) ?? layout.outlets.find(item => item.id === id);
+    if (fixture) {
+      focusPlanMarker(id);
+      announce(`${fixture.label} selected. Use the arrow keys or Inspector buttons to move it along the wall.`);
+    }
   }
 
   function selectIssue(issue: AuditIssue) {
@@ -875,6 +908,7 @@ export default function App() {
 
   function changeHistory(type: 'undo' | 'redo') {
     clearDrag();
+    clearWarning('fixture-move');
     setSelectedId(null);
     dispatch({ type });
     announce(historyAnnouncement(type));
@@ -1138,7 +1172,7 @@ export default function App() {
                 focusRequest={focusRequest}
                 selectedId={selectedId} invalidPreview={preview?.invalid ?? null} onSelect={selectOnPlan}
                 onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onDragCancel={cancelDrag} onNudge={nudge}
-                onRotate={rotateBoothById} onDelete={removeSolid} />
+                onFixtureNudge={moveFixtureByStep} onRotate={rotateBoothById} onDelete={removeSolid} />
             </div>
             <MapLegend showReach={showReach} hasErrors={hasErrors} hasWarnings={hasWarnings} />
             <p className="shortcuts-hint">
@@ -1148,6 +1182,7 @@ export default function App() {
               <span><kbd>Del</kbd> Delete</span>
             </p>
             <p className="shortcuts-hint">
+              <span>Select a door or outlet to move it 0.5 m along its wall with arrow keys or Inspector buttons.</span>
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Z</kbd> Undo</span>
               <span><kbd>Ctrl</kbd>/<kbd>⌘</kbd><kbd>Shift</kbd><kbd>Z</kbd> Redo</span>
               <span><kbd>Esc</kbd> Clear selection or close dialog</span>
@@ -1230,6 +1265,7 @@ export default function App() {
                     {selectedOutlet.wall} wall ({(selectedOutlet.offsetCells * .5).toFixed(1)} m)
                     <span aria-hidden="true"> / </span>{formatLoad(selectedOutletLoad)}
                   </p>
+                  <FixtureMoveControls wall={selectedOutlet.wall} onMove={step => moveFixtureByStep(selectedOutlet.id, step)} />
                   <div className="appliances">
                     <h3>Connected appliances</h3>
                     {!layout.appliances.some(item => item.outletId === selectedOutlet.id)
@@ -1268,6 +1304,7 @@ export default function App() {
                     {selectedDoor.wall} wall ({(selectedDoor.offsetCells * .5).toFixed(1)} m)
                     <span aria-hidden="true"> / </span>Width {(selectedDoor.widthCells * .5).toFixed(1)} m
                   </p>
+                  <FixtureMoveControls wall={selectedDoor.wall} onMove={step => moveFixtureByStep(selectedDoor.id, step)} />
                   <p className="muted">
                     {selectedDoor.kind === 'fire_exit'
                       ? 'The model checks whether a clear 1.5 m × 1.5 m footprint can reach this exit zone from an entrance.'
