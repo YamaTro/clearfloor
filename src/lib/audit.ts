@@ -107,6 +107,39 @@ function tooNarrowReason(room: Room, door: Door): string {
   return `has a clear zone only ${(depthCells * room.cellSizeMeters).toFixed(1)} m deep, so no 1.5 m wheelchair footprint fits it`;
 }
 
+/**
+ * Why the modeled wheelchair route cannot start from the venue's entrances. An entrance
+ * whose clear zone is too narrow to hold the footprint, and one whose clear zone holds a
+ * solid, both leave every booth unreachable, and the venue has to know which one to fix.
+ * A null result means an entrance can start a route, whatever happens further in.
+ */
+export function entranceRouteBlocker(layout: Layout): 'too-narrow' | 'blocked' | null {
+  const entrances = layout.doors.filter(door => door.kind === 'entrance');
+  if (!entrances.length) return null;
+  const solidCells = new Set<string>();
+  for (const solid of [...layout.booths, ...layout.obstacles]) {
+    for (let y = solid.y; y < solid.y + solid.heightCells; y++) {
+      for (let x = solid.x; x < solid.x + solid.widthCells; x++) solidCells.add(`${x},${y}`);
+    }
+  }
+  let tooNarrow = false;
+  let blocked = false;
+  for (const door of entrances) {
+    const zone = doorClearZone(layout.room, door);
+    if (zone.widthCells < clearance || zone.heightCells < clearance) {
+      tooNarrow = true;
+      continue;
+    }
+    const occupied = rectCells(zone).some(cell => cell.x >= 0 && cell.y >= 0
+      && cell.x < layout.room.widthCells && cell.y < layout.room.heightCells
+      && solidCells.has(`${cell.x},${cell.y}`));
+    if (occupied) blocked = true;
+    else return null;
+  }
+  if (tooNarrow) return 'too-narrow';
+  return blocked ? 'blocked' : null;
+}
+
 export function outletPoint(room: Room, outlet: Outlet): Cell {
   const offset = outlet.offsetCells + 0.5;
   switch (outlet.wall) {

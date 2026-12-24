@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditLayout, doorClearZone, exitOpeningFitsFootprint, exitZoneFitsFootprint, isReachable,
+import { auditLayout, doorClearZone, entranceRouteBlocker, exitOpeningFitsFootprint, exitZoneFitsFootprint, isReachable,
   reachableCellCount } from './audit';
 import { presetC } from './presets';
 import type { AuditIssue, Door, Layout, Room, Wall } from './types';
@@ -165,6 +165,30 @@ describe('entrance width and seeding', () => {
     expect(reachableCellCount(auditLayout(layout))).toBe(30 * 20);
   });
 
+  it('names the entrance that stops the route from starting', () => {
+    const narrow = blank();
+    narrow.doors = [{ id: 'entry', label: 'Entry', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 2 }];
+    expect(entranceRouteBlocker(narrow)).toBe('too-narrow');
+
+    const blocked = blank();
+    blocked.doors = [{ id: 'entry', label: 'Entry', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 3 }];
+    blocked.obstacles = [{ id: 'crate', label: 'Crate', x: 6, y: 17, widthCells: 1, heightCells: 3 }];
+    expect(entranceRouteBlocker(blocked)).toBe('blocked');
+
+    const clear = blank();
+    clear.doors = [{ id: 'entry', label: 'Entry', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 3 }];
+    expect(entranceRouteBlocker(clear)).toBe(null);
+
+    // A second, usable entrance means the route can start somewhere.
+    const mixed = blank();
+    mixed.doors = [
+      { id: 'narrow', label: 'Narrow', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 2 },
+      { id: 'wide', label: 'Wide', kind: 'entrance', wall: 'S', offsetCells: 12, widthCells: 3 },
+    ];
+    expect(entranceRouteBlocker(mixed)).toBe(null);
+
+    expect(entranceRouteBlocker(blank())).toBe(null);
+  });
   // Accepted limitation: the model has no "entrance too narrow" rule. A sub-1.5 m entrance
   // cannot hold the footprint the BFS needs, so nothing in the venue is reachable. The venue
   // sees the effect as unreachable booths and blocked exits, and the printed packet asks the

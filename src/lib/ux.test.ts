@@ -243,6 +243,29 @@ describe('color-vision labels and issue fix guidance', () => {
     expect(shallow).toBeDefined();
     expect(issueFixHint(shallow!, shallowRoom)).toContain('too shallow');
 
+    // A route that cannot start cannot be opened by widening an aisle, so the hint has
+    // to name the entrance rather than the aisle.
+    const narrowEntrance = presetC();
+    narrowEntrance.doors = narrowEntrance.doors.map(door =>
+      door.kind === 'entrance' ? { ...door, widthCells: 2 } : door);
+    narrowEntrance.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [narrowIssue] = auditLayout(narrowEntrance).issues
+      .filter(issue => issue.ruleCode === 'UNREACHABLE_BOOTH');
+    expect(narrowIssue).toBeDefined();
+    expect(issueFixHint(narrowIssue!, narrowEntrance)).toContain('Widen an entrance');
+
+    const blockedEntrance = presetC();
+    blockedEntrance.obstacles.push({ id: 'crate', label: 'Crate', x: 14, y: 17, widthCells: 1, heightCells: 3 });
+    blockedEntrance.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [blockedIssue] = auditLayout(blockedEntrance).issues
+      .filter(issue => issue.ruleCode === 'UNREACHABLE_BOOTH');
+    expect(blockedIssue).toBeDefined();
+    expect(issueFixHint(blockedIssue!, blockedEntrance)).toContain('Keep the entrance clear');
+
     const wallBooth = presetC();
     wallBooth.booths = [
       { id: 'facing-wall', name: 'Wall Desk', category: 'Info', x: 4, y: 0, widthCells: 4, heightCells: 4, rotationDeg: 180 },

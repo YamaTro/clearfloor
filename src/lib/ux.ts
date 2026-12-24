@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { canPlace, doorClearZone, exitOpeningFitsFootprint, exitZoneFitsFootprint, outletPoint } from './audit';
+import { canPlace, doorClearZone, entranceRouteBlocker, exitOpeningFitsFootprint, exitZoneFitsFootprint, outletPoint } from './audit';
 import type { AuditIssue, Booth, Door, Layout, LoadBand, Obstacle, Outlet } from './types';
 
 export const zoomLevels = [100, 150, 200, 300] as const;
@@ -403,6 +403,15 @@ export function issueFixHint(issue: AuditIssue, layout: Layout): string {
       if (!booth) return 'Widen the walkway to at least 1.5 m (3 grid squares) from an entrance.';
       if (!layout.doors.some(door => door.kind === 'entrance')) {
         return `Add an entrance to the venue so visitors have a 1.5 m route to ${booth.name}.`;
+      }
+      // A route that cannot start cannot be opened by widening an aisle, so the entrance is
+      // named before any suggestion about the aisle.
+      const entranceBlocker = entranceRouteBlocker(layout);
+      if (entranceBlocker === 'too-narrow') {
+        return `Widen an entrance to at least 1.5 m so a 1.5 m route can start.`;
+      }
+      if (entranceBlocker === 'blocked') {
+        return `Keep the entrance clear so a 1.5 m route can start to ${booth.name}.`;
       }
       if (isFrontAgainstWall(layout, booth)) {
         return `Rotate ${booth.name} so its front edge faces open floor space.`;
