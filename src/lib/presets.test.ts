@@ -112,6 +112,47 @@ describe('preset A - Gym Fair: the documented 3 -> 1 -> 0 walkthrough', () => {
   });
 });
 
+describe('Gym Fair variation - a booth move changes cord crossings', () => {
+  it('flags fixed cords when their cells become reachable and clears the warnings when reach recedes', () => {
+    const layout = presetA();
+    layout.outlets = layout.outlets.map(outlet => outlet.id === 'outlet-a'
+      ? { ...outlet, offsetCells: 6 }
+      : outlet);
+    const before = auditLayout(layout);
+    expect(countsByRule(before.issues)).toEqual({
+      UNREACHABLE_BOOTH: 1, PINCH_POINT: 1, BREAKER_OVERLOAD: 1,
+    });
+
+    // Only Book & Zine Swap moves. Robotics Club and Outlet A still anchor the same cords.
+    const opened = moveSolid(layout, 'book-swap', 9, 6);
+    expect(opened?.booths.find(booth => booth.id === 'book-swap')).toMatchObject({ x: 9, y: 6 });
+    expect(opened!.booths.filter(booth => booth.id !== 'book-swap'))
+      .toEqual(layout.booths.filter(booth => booth.id !== 'book-swap'));
+    expect(opened!.outlets).toEqual(layout.outlets);
+    expect(opened!.appliances).toEqual(layout.appliances);
+
+    const after = auditLayout(opened!);
+    expect(after.outletLoads).toEqual(before.outletLoads);
+    expect(countsByRule(after.issues)).toEqual({ BREAKER_OVERLOAD: 1, CORD_CROSSING: 2 });
+    const crossings = after.issues.filter(issue => issue.ruleCode === 'CORD_CROSSING');
+    expect(crossings.map(issue => issue.targetIds)).toEqual([
+      ['robotics', 'outlet-a', 'robotics-laptop'],
+      ['robotics', 'outlet-a', 'projector'],
+    ]);
+    for (const { cells } of crossings) {
+      expect(cells).toContainEqual({ x: 4, y: 1 });
+      for (const { x, y } of cells) {
+        expect(isReachable(layout, before, x, y)).toBe(false);
+        expect(isReachable(opened!, after, x, y)).toBe(true);
+      }
+    }
+
+    const restored = moveSolid(opened!, 'book-swap', 7, 6);
+    expect(restored).toEqual(layout);
+    expect(auditLayout(restored!)).toEqual(before);
+  });
+});
+
 describe('preset B - Community Market Hall: the 4.0 m loud-quiet rule', () => {
   it('opens with exactly one modeled issue: the 2.0 m loud-quiet warning', () => {
     const layout = presetB();

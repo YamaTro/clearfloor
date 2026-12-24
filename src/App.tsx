@@ -302,7 +302,7 @@ export function AuditGuideModal({ open, onClose }: { open: boolean; onClose: () 
           <article className="audit-guide-item">
             <h3>Cord Walkway Crossings</h3>
             <p>
-              Each powered appliance is checked along the straight line from its booth center to its assigned wall outlet midpoint. Using exact segment-to-cell intersection, ClearFloor raises one trip-hazard warning if that line crosses any open, BFS-reachable floor cell.
+              ClearFloor flags a modeled cord crossing when the straight line from an appliance’s booth center to its assigned outlet crosses the interior of a cell shaded by the wheelchair overlay. Moving a nearby booth can open a route and flag a cord whose endpoints stay fixed.
             </p>
           </article>
           <article className="audit-guide-item">
