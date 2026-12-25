@@ -22,7 +22,7 @@
 
 - Open `https://yamatro.github.io/clearfloor/` in a clean desktop browser window (1280 × 720, 100% zoom).
 - The Quick Start panel now sits below the floor plan and Safety Scoreboard, so both fit above the fold without dismissing anything. Use the toolbar's **Quick start** button if you want the three-step orientation in the shot.
-- Confirm **Gym Fair (3 Issues Demo)** is loaded with the badge showing **`! 3 Safety Issues Found`** and **Wheelchair Overlay** initially OFF.
+- Confirm **Gym Fair (3 Issues Demo)** is loaded and **Wheelchair Overlay** initially OFF. The published cut recorded the header badge as **`! 3 Safety Issues Found`**; the current app shows **`! 3 modeled issues`** (see the label table above).
 - Captures used in the cut: `browser_check/01-desktop-1280x720-initial.png`, `02-desktop-fullpage-initial.png`, `03-desktop-wheelchair-overlay.png`, `04-desktop-after-drag-1issue.png`, `05-desktop-after-outlet-fix-0issues.png`, `06-desktop-sharelink-restored.png`, `07-desktop-print-preview.png`, `15-pdf-page-1.png`.
 - Keep a second empty browser tab ready for the Share Link restore demonstration.
 
