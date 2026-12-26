@@ -315,7 +315,9 @@ describe('color-vision labels and issue fix guidance', () => {
     expect(clearHints).toEqual(expectedClear);
     expect(blockedHints).toEqual(expectedBlocked);
     expect(clearHints.filter(hint => hint.startsWith('Rotate '))).toHaveLength(2);
-    expect(blockedHints.filter(hint => hint.startsWith('Keep the entrance clear'))).toHaveLength(2);
+    // The blocked entrance also stops the route to the fire exit, so that finding names
+    // the entrance as well.
+    expect(blockedHints.filter(hint => hint.startsWith('Keep the entrance clear'))).toHaveLength(3);
   });
 
   it('TC-28 does not promise a route from an entrance the venue does not have', () => {
@@ -333,6 +335,60 @@ describe('color-vision labels and issue fix guidance', () => {
     const hint = issueFixHint(blockedExit!, noEntrance);
     expect(hint).toContain('Add an entrance');
     expect(hint).not.toMatch(/main entrance/i);
+  });
+
+  it('blames the aisle, not the entrance, when a wide entrance still starts a route', () => {
+    // A four-cell entrance whose clear zone holds one blocked column can still start a
+    // route, so the divider that isolates the desk is the real cause of the unreachable
+    // booth and the hint has to name it.
+    const partial = presetC();
+    partial.doors = partial.doors.map(door => door.kind === 'entrance' ? { ...door, widthCells: 4 } : door);
+    partial.obstacles.push(
+      { id: 'crate', label: 'Crate', x: 13, y: 17, widthCells: 1, heightCells: 3 },
+      { id: 'divider', label: 'Divider', x: 0, y: 9, widthCells: 30, heightCells: 1 },
+    );
+    partial.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [unreachable] = auditLayout(partial).issues.filter(issue => issue.ruleCode === 'UNREACHABLE_BOOTH');
+    expect(unreachable).toBeDefined();
+    const hint = issueFixHint(unreachable!, partial);
+    expect(hint).not.toContain('entrance');
+    expect(hint).toContain("Desk's front edge");
+    // Removing the crate, the action the old hint asked for, does not clear the finding,
+    // so the hint must not change when the crate is gone.
+    const withoutCrate = { ...partial, obstacles: partial.obstacles.filter(obstacle => obstacle.id !== 'crate') };
+    const [stillUnreachable] = auditLayout(withoutCrate).issues
+      .filter(issue => issue.ruleCode === 'UNREACHABLE_BOOTH');
+    expect(stillUnreachable).toBeDefined();
+    expect(issueFixHint(stillUnreachable!, withoutCrate)).toBe(hint);
+  });
+
+  it('names the entrance when no route can start from it', () => {
+    // A path cannot exist at a 1.0 m entrance, so the exit has to name the entrance.
+    const narrow = presetC();
+    narrow.doors = narrow.doors.map(door => door.kind === 'entrance' ? { ...door, widthCells: 2 } : door);
+    narrow.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [narrowExit] = auditLayout(narrow).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(narrowExit).toBeDefined();
+    expect(issueFixHint(narrowExit!, narrow)).toContain('Widen an entrance');
+    // Widening the entrance is the action that clears the finding.
+    const widened = { ...narrow, doors: narrow.doors.map(door => door.kind === 'entrance' ? { ...door, widthCells: 3 } : door) };
+    expect(auditLayout(widened).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED')).toHaveLength(0);
+
+    // The same holds for an entrance whose clear zone is filled: clearing it is the fix.
+    const blocked = presetC();
+    blocked.obstacles.push({ id: 'crate', label: 'Crate', x: 13, y: 17, widthCells: 3, heightCells: 3 });
+    blocked.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    const [blockedExit] = auditLayout(blocked).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED');
+    expect(blockedExit).toBeDefined();
+    expect(issueFixHint(blockedExit!, blocked)).toContain('Keep the entrance clear');
+    const cleared = { ...blocked, obstacles: blocked.obstacles.filter(obstacle => obstacle.id !== 'crate') };
+    expect(auditLayout(cleared).issues.filter(issue => issue.ruleCode === 'EXIT_BLOCKED')).toHaveLength(0);
   });
 });
 

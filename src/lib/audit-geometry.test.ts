@@ -189,6 +189,30 @@ describe('entrance width and seeding', () => {
 
     expect(entranceRouteBlocker(blank())).toBe(null);
   });
+
+  // The route starts where a whole footprint fits inside the entrance clear zone, so a wide
+  // entrance whose zone holds one blocked column can still start a route. Reporting that
+  // entrance as blocked would blame it for an unreachable booth caused by something else.
+  it('does not report a wide entrance as blocked while its clear zone still holds a clear footprint', () => {
+    const layout = blank();
+    layout.doors = [{ id: 'entry', label: 'Entry', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 4 }];
+    layout.obstacles = [{ id: 'crate', label: 'Crate', x: 5, y: 17, widthCells: 1, heightCells: 3 }];
+    layout.booths = [
+      { id: 'desk', name: 'Desk', category: 'Info', x: 4, y: 4, widthCells: 4, heightCells: 4, rotationDeg: 0 },
+    ];
+    expect(entranceRouteBlocker(layout)).toBe(null);
+    expect(issuesFor(layout, 'UNREACHABLE_BOOTH')).toHaveLength(0);
+  });
+
+  it('reports a wide entrance as blocked when no clear footprint fits its clear zone', () => {
+    const layout = blank();
+    layout.doors = [{ id: 'entry', label: 'Entry', kind: 'entrance', wall: 'S', offsetCells: 5, widthCells: 5 }];
+    // Three of the five columns are blocked, leaving a two-cell gap that cannot hold the
+    // three-cell wide footprint.
+    layout.obstacles = [{ id: 'crate', label: 'Crate', x: 5, y: 17, widthCells: 3, heightCells: 3 }];
+    expect(entranceRouteBlocker(layout)).toBe('blocked');
+  });
+
   // Accepted limitation: the model has no "entrance too narrow" rule. A sub-1.5 m entrance
   // cannot hold the footprint the BFS needs, so nothing in the venue is reachable. The venue
   // sees the effect as unreachable booths and blocked exits, and the printed packet asks the

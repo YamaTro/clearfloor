@@ -108,20 +108,48 @@ function tooNarrowReason(room: Room, door: Door): string {
 }
 
 /**
+ * Every cell covered by a booth or an obstacle, as a grid the size of the room.
+ */
+function solidGridOf(layout: Layout): Uint8Array {
+  const { widthCells, heightCells } = layout.room;
+  const grid = new Uint8Array(widthCells * heightCells);
+  for (const solid of [...layout.booths, ...layout.obstacles]) {
+    for (let y = solid.y; y < solid.y + solid.heightCells; y++) {
+      for (let x = solid.x; x < solid.x + solid.widthCells; x++) {
+        if (x >= 0 && y >= 0 && x < widthCells && y < heightCells) grid[y * widthCells + x] = 1;
+      }
+    }
+  }
+  return grid;
+}
+
+/**
+ * Whether the modeled 3 x 3 footprint with its top-left corner at (x, y) holds no solid.
+ */
+function footprintIsClear(solidGrid: Uint8Array, widthCells: number, x: number, y: number): boolean {
+  for (let dy = 0; dy < clearance; dy++) {
+    const row = (y + dy) * widthCells + x;
+    for (let dx = 0; dx < clearance; dx++) {
+      if (solidGrid[row + dx]) return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Why the modeled wheelchair route cannot start from the venue's entrances. An entrance
- * whose clear zone is too narrow to hold the footprint, and one whose clear zone holds a
- * solid, both leave every booth unreachable, and the venue has to know which one to fix.
- * A null result means an entrance can start a route, whatever happens further in.
+ * whose clear zone is too narrow to hold the footprint, and one whose clear zone cannot
+ * hold a clear footprint, both leave every booth unreachable, and the venue has to know
+ * which one to fix. A null result means an entrance can start a route, whatever happens
+ * further in.
  */
 export function entranceRouteBlocker(layout: Layout): 'too-narrow' | 'blocked' | null {
   const entrances = layout.doors.filter(door => door.kind === 'entrance');
   if (!entrances.length) return null;
-  const solidCells = new Set<string>();
-  for (const solid of [...layout.booths, ...layout.obstacles]) {
-    for (let y = solid.y; y < solid.y + solid.heightCells; y++) {
-      for (let x = solid.x; x < solid.x + solid.widthCells; x++) solidCells.add(`${x},${y}`);
-    }
-  }
+  const { widthCells, heightCells } = layout.room;
+  const solidGrid = solidGridOf(layout);
+  const footprintWidth = Math.max(0, widthCells - clearance + 1);
+  const footprintHeight = Math.max(0, heightCells - clearance + 1);
   let tooNarrow = false;
   let blocked = false;
   for (const door of entrances) {
@@ -130,11 +158,20 @@ export function entranceRouteBlocker(layout: Layout): 'too-narrow' | 'blocked' |
       tooNarrow = true;
       continue;
     }
-    const occupied = rectCells(zone).some(cell => cell.x >= 0 && cell.y >= 0
-      && cell.x < layout.room.widthCells && cell.y < layout.room.heightCells
-      && solidCells.has(`${cell.x},${cell.y}`));
-    if (occupied) blocked = true;
-    else return null;
+    // A route starts where the whole footprint fits inside the clear zone with no solid
+    // inside it, which is the condition the route model seeds on. A wide entrance whose
+    // zone holds one blocked column can still start a route, so it is not blocked.
+    let starts = false;
+    for (let y = zone.y; y + clearance <= zone.y + zone.heightCells && !starts; y++) {
+      for (let x = zone.x; x + clearance <= zone.x + zone.widthCells; x++) {
+        if (x < 0 || y < 0 || x >= footprintWidth || y >= footprintHeight) continue;
+        if (!footprintIsClear(solidGrid, widthCells, x, y)) continue;
+        starts = true;
+        break;
+      }
+    }
+    if (starts) return null;
+    blocked = true;
   }
   if (tooNarrow) return 'too-narrow';
   return blocked ? 'blocked' : null;
@@ -182,17 +219,7 @@ function wheelchairReach(layout: Layout, solidGrid: Uint8Array) {
 
   for (let y = 0; y < footprintHeight; y++) {
     for (let x = 0; x < footprintWidth; x++) {
-      let open = true;
-      for (let dy = 0; dy < clearance && open; dy++) {
-        const row = (y + dy) * widthCells + x;
-        for (let dx = 0; dx < clearance; dx++) {
-          if (solidGrid[row + dx]) {
-            open = false;
-            break;
-          }
-        }
-      }
-      if (!open) continue;
+      if (!footprintIsClear(solidGrid, widthCells, x, y)) continue;
       const index = y * footprintWidth + x;
       const footprint = { x, y, widthCells: clearance, heightCells: clearance };
       // Seed only complete 3x3 footprints contained inside an entrance clear zone.
@@ -328,15 +355,7 @@ export function auditLayout(layout: Layout): AuditResult {
     ...booths,
     ...obstacles.map(obstacle => ({ ...obstacle, name: obstacle.label })),
   ].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
-  const solidGrid = new Uint8Array(widthCells * heightCells);
-  for (const solid of solids) {
-    for (let y = solid.y; y < solid.y + solid.heightCells; y++) {
-      const row = y * widthCells;
-      for (let x = solid.x; x < solid.x + solid.widthCells; x++) {
-        if (x >= 0 && y >= 0 && x < widthCells && y < heightCells) solidGrid[row + x] = 1;
-      }
-    }
-  }
+  const solidGrid = solidGridOf(layout);
   const inBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < widthCells && y < heightCells;
   const isOpen = (x: number, y: number) => inBounds(x, y) && solidGrid[y * widthCells + x] === 0;
   const { reachGrid, visited, footprintWidth, footprintHeight } = wheelchairReach(layout, solidGrid);

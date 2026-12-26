@@ -479,6 +479,15 @@ export function issueFixHint(issue: AuditIssue, layout: Layout,
       if (!layout.doors.some(item => item.kind === 'entrance')) {
         return `Add an entrance to the venue so there is a 1.5 m route to ${door.label}.`;
       }
+      // A route that cannot start cannot reach this exit, so the entrance is named before
+      // any suggestion about the path between the entrance and the exit.
+      const entranceBlocker = getEntranceBlocker();
+      if (entranceBlocker === 'too-narrow') {
+        return `Widen an entrance to at least 1.5 m so a 1.5 m route can start to ${door.label}.`;
+      }
+      if (entranceBlocker === 'blocked') {
+        return `Keep the entrance clear so a 1.5 m route can start to ${door.label}.`;
+      }
       return `Open a 1.5 m wide path from the main entrance to ${door.label}.`;
     }
 
